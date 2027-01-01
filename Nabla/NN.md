@@ -90,6 +90,31 @@ Pooling has no `ceil_mode`, and the pooling items are tensor methods, not layers
 `BatchNorm`'s recorded statistics are shared between copies of a model, and `saveWeights` and
 `loadWeights` include them.
 
+## Recurrent
+
+Sequences are `[batch, time, inputs]`.
+
+| PyTorch | Nabla |
+|---|---|
+| RNNCell, LSTMCell, GRUCell | `RNNCell`, `LSTMCell`, `GRUCell`: `cell(input, state)`; the LSTM state is hidden then memory in one tensor |
+| RNN, LSTM, GRU | `RNN`, `LSTM`, `GRU` with layers, bidirectional and dropout; `layer(x)` returns the output, `layer.run(x, from:)` also the final state |
+| RNNBase | `Recurrent<Cell>`, which also accepts your own `RecurrentCell` |
+
+Not provided: LSTM projections (`proj_size`), packed sequences.
+
+## Transformer and attention
+
+| PyTorch | Nabla |
+|---|---|
+| MultiheadAttention | `MultiheadAttention`, with separate key and value sizes, an additive mask, key padding and dropout; `weights(_:_:)` returns the attention weights |
+| TransformerEncoderLayer, TransformerDecoderLayer | same names; post-norm by default, `normalizeFirst:` for pre-norm |
+| TransformerEncoder, TransformerDecoder | same names; `normalizesOutput:` adds the final norm |
+| Transformer | `Transformer` |
+| AdaptiveLogSoftmaxWithLoss | `AdaptiveLogSoftmax`: `loss(_:targets:)`, `logProbabilities`, `predict` |
+
+Masks are additive (0 allows, -infinity forbids); `causalMask(n)` builds one. Padding marks
+ignored tokens with 1. `SelfAttention` and `TransformerBlock` remain as the short forms.
+
 ## Still planned
 
-Recurrent, transformer and utility items. Existing so far: `TransformerBlock`.
+Utility items.

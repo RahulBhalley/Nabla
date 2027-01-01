@@ -218,6 +218,19 @@ unchanged.
 `scripts/swiftw run NablaCNN -c release` (MNIST) and `scripts/swiftw run NablaText -c release`
 (a small character transformer trained on this repository's `docs`).
 
+## Recurrent and transformer layers
+
+```swift
+var generator = SeededGenerator(seed: 1)
+let lstm = LSTM(inputs: 32, hidden: 64, layers: 2, using: &generator)
+let output = lstm(x)  // [batch, time, 64]
+
+let encoder = TransformerEncoderLayer(dimensions: 64, heads: 4, using: &generator)
+let encoded = encoder(output, mask: causalMask(output.shape[1]))
+```
+
+[NN.md](NN.md) lists the rest.
+
 ## Normalization
 
 `BatchNorm`, `GroupNorm`, `InstanceNorm`, `LayerNorm`, `RMSNorm` and `LocalResponseNorm` take

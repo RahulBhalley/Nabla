@@ -257,3 +257,11 @@ epoch 3: loss 0.06854512, test accuracy 97.92%, training took 19.299094292 secon
 - Weight files now include batch statistics after the parameters. Files for models without
   batch normalization are unchanged.
 - 109 tests pass in debug and release with the device set to `automatic`, `gpu` and `cpu`.
+
+## 2027-01-02: torch.nn, batch 5 (recurrent, transformer, adaptive softmax)
+
+- RNN, LSTM and GRU cells and layers; multi-head attention with masks; transformer encoder,
+  decoder and the whole transformer; adaptive log softmax.
+- Cells, attention and layer stacking are checked against plain loops. A small LSTM learns a
+  task that needs memory (loss under 0.05 in 60 steps).
+- 120 tests pass in debug and release with the device set to `automatic`, `gpu` and `cpu`.
