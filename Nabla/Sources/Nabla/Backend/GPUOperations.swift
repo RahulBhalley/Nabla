@@ -178,8 +178,10 @@ extension Tensor where Element: FloatingElement {
     guard
       let metal = Self.gpu(work: total, threshold: elementThreshold, inputs: [self], outputs: total)
     else { return nil }
-    let parameters = (window.input + [window.height, window.width, window.stride, window.padding]
-      + [window.output[1], window.output[2]]).map { UInt32($0) }
+    let numbers =
+      [window.input[4]] + window.input[1...3] + window.size + window.stride + window.padding
+      + window.dilation + window.places
+    let parameters = numbers.map { UInt32($0) }
     return Self.queued(
       metal, kernel, shape: newShape, inputs: [self], parameters: parameters, threads: total)
   }
@@ -247,6 +249,37 @@ extension Tensor where Element: FloatingElement {
     }
     return Self.queued(
       metal, .untake, shape: full, inputs: [self], parameters: [UInt32(width)], threads: total,
+      indices: [starts, positions])
+  }
+
+  /// `self[from[i]]` for each element of the result, or `fill` where `from[i]` is negative.
+  func gpuGathered(_ from: [Int], shape newShape: [Int], fill: Element) -> Tensor? {
+    let total = elementCount(newShape)
+    guard
+      let metal = Self.gpu(work: total, threshold: elementThreshold, inputs: [self], outputs: total)
+    else { return nil }
+    return Self.queued(
+      metal, .gather, shape: newShape, inputs: [self], parameters: [Float(fill).bitPattern],
+      threads: total, indices: [from.map { $0 < 0 ? UInt32.max : UInt32($0) }])
+  }
+
+  /// The reverse of `gpuGathered`: adds each element into position `from[i]` of zeros.
+  func gpuScattered(_ from: [Int], into full: [Int]) -> Tensor? {
+    let total = elementCount(full)
+    guard
+      let metal = Self.gpu(work: total, threshold: elementThreshold, inputs: [self], outputs: total)
+    else { return nil }
+    var starts = [UInt32](repeating: 0, count: total + 1)
+    for index in from where index >= 0 { starts[index + 1] += 1 }
+    for row in 0..<total { starts[row + 1] += starts[row] }
+    var next = starts
+    var positions = [UInt32](repeating: 0, count: Swift.max(Int(starts[total]), 1))
+    for (position, index) in from.enumerated() where index >= 0 {
+      positions[Int(next[index])] = UInt32(position)
+      next[index] += 1
+    }
+    return Self.queued(
+      metal, .untake, shape: full, inputs: [self], parameters: [1], threads: total,
       indices: [starts, positions])
   }
 

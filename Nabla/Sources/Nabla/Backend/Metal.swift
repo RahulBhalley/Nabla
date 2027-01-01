@@ -239,21 +239,24 @@ private let elementwiseSource = """
     out[i] = result;
   }
 
-  // Window p: batch, h, w, channels, height, width, stride, padding, rows, columns.
+  // Window p: channels, then 3 each of input sizes, window sizes, strides, padding,
+  // dilation and places.
   kernel void patches(
       device const element* x [[buffer(0)]], device element* out [[buffer(1)]],
       constant uint* p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
     uint rest = i;
-    const uint c = rest % p[3]; rest /= p[3];
-    const uint q = rest % p[5]; rest /= p[5];
-    const uint r = rest % p[4]; rest /= p[4];
-    const uint column = rest % p[9]; rest /= p[9];
-    const uint row = rest % p[8];
-    const uint b = rest / p[8];
-    const int y = int(row * p[6] + r) - int(p[7]);
-    const int z = int(column * p[6] + q) - int(p[7]);
-    const bool inside = y >= 0 && y < int(p[1]) && z >= 0 && z < int(p[2]);
-    out[i] = inside ? x[((b * p[1] + y) * p[2] + z) * p[3] + c] : 0.0f;
+    const uint c = rest % p[0]; rest /= p[0];
+    uint k[3], o[3];
+    for (int a = 2; a >= 0; a--) { k[a] = rest % p[4 + a]; rest /= p[4 + a]; }
+    for (int a = 2; a >= 0; a--) { o[a] = rest % p[16 + a]; rest /= p[16 + a]; }
+    uint offset = rest;  // the batch
+    bool inside = true;
+    for (int a = 0; a < 3; a++) {
+      const int y = int(o[a] * p[7 + a] + k[a] * p[13 + a]) - int(p[10 + a]);
+      inside = inside && y >= 0 && y < int(p[1 + a]);
+      offset = offset * p[1 + a] + uint(max(y, 0));
+    }
+    out[i] = inside ? x[offset * p[0] + c] : element(0);
   }
 
   // Each input element gathers from the windows that contain it, so no atomics are needed.
@@ -261,28 +264,43 @@ private let elementwiseSource = """
       device const element* x [[buffer(0)]], device element* out [[buffer(1)]],
       constant uint* p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
     uint rest = i;
-    const uint c = rest % p[3]; rest /= p[3];
-    const int z = int(rest % p[2]) + int(p[7]); rest /= p[2];
-    const int y = int(rest % p[1]) + int(p[7]);
-    const uint b = rest / p[1];
+    const uint c = rest % p[0]; rest /= p[0];
+    int y[3];
+    for (int a = 2; a >= 0; a--) { y[a] = int(rest % p[1 + a]) + int(p[10 + a]); rest /= p[1 + a]; }
+    const uint b = rest;
     float sum = 0.0f;
-    for (int r = 0; r < int(p[4]); r++) {
-      if ((y - r) < 0 || (y - r) % int(p[6]) != 0) continue;
-      const uint row = uint(y - r) / p[6];
-      if (row >= p[8]) continue;
-      for (int q = 0; q < int(p[5]); q++) {
-        if ((z - q) < 0 || (z - q) % int(p[6]) != 0) continue;
-        const uint column = uint(z - q) / p[6];
-        if (column >= p[9]) continue;
-        sum += x[((((b * p[8] + row) * p[9] + column) * p[4] + r) * p[5] + q) * p[3] + c];
+    uint o[3];
+    for (uint k0 = 0; k0 < p[4]; k0++) {
+      const int t0 = y[0] - int(k0 * p[13]);
+      if (t0 < 0 || t0 % int(p[7]) != 0 || uint(t0) / p[7] >= p[16]) continue;
+      o[0] = uint(t0) / p[7];
+      for (uint k1 = 0; k1 < p[5]; k1++) {
+        const int t1 = y[1] - int(k1 * p[14]);
+        if (t1 < 0 || t1 % int(p[8]) != 0 || uint(t1) / p[8] >= p[17]) continue;
+        o[1] = uint(t1) / p[8];
+        for (uint k2 = 0; k2 < p[6]; k2++) {
+          const int t2 = y[2] - int(k2 * p[15]);
+          if (t2 < 0 || t2 % int(p[9]) != 0 || uint(t2) / p[9] >= p[18]) continue;
+          o[2] = uint(t2) / p[9];
+          const uint place = ((b * p[16] + o[0]) * p[17] + o[1]) * p[18] + o[2];
+          sum += x[(((place * p[4] + k0) * p[5] + k1) * p[6] + k2) * p[0] + c];
+        }
       }
     }
     out[i] = sum;
   }
+
+  // Copies the listed elements. An index of all ones takes `fill` instead.
+  kernel void gather(
+      device const element* x [[buffer(0)]], device const uint* from [[buffer(1)]],
+      device element* out [[buffer(2)]], constant uint* p [[buffer(3)]],
+      uint i [[thread_position_in_grid]]) {
+    out[i] = from[i] == 0xffffffff ? element(as_type<float>(p[0])) : x[from[i]];
+  }
   """
 
 enum MetalKernel: String, CaseIterable {
-  case unary, binary, strided, reduce, patches, unpatches, convert, join, place, take, untake
+  case unary, binary, strided, reduce, patches, unpatches, gather, convert, join, place, take, untake
 }
 
 /// One serial queue of GPU work. Dispatches are collected into a command buffer and run in

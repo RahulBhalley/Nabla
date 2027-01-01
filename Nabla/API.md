@@ -171,8 +171,11 @@ Images are `[batch, height, width, channels]`; sequences are `[batch, tokens, di
 | API | Meaning |
 |---|---|
 | `x.patches(height:width:stride:padding:)` | Every window: `[batch, rows, columns, height, width, channels]` |
-| `x.maxPool2d(size:stride:)` | Largest value per window and channel; stride defaults to size |
-| `Conv2D(inputs:outputs:size:stride:padding:activation:using:)` | Convolution layer |
+| `x.maxPool2d(size:stride:)`, `x.maxPool(size:stride:padding:dilation:)` | Largest value per window and channel; stride defaults to size |
+| `x.avgPool`, `x.lpPool`, `x.adaptiveAvgPool`, `x.adaptiveMaxPool`, `x.fractionalMaxPool` | Other pooling; see NN.md |
+| `x.padded(_:mode:)`, `x.upsampled(to:mode:)`, `x.pixelShuffled(_:)` | Padding, resizing and shuffles |
+| `Conv1D`, `Conv2D`, `Conv3D(inputs:outputs:size:stride:padding:dilation:groups:activation:using:)` | Convolution layers |
+| `ConvTranspose(inputs:outputs:size:stride:padding:outputPadding:dilation:groups:using:)` | Transposed convolution over 1 to 3 spatial axes |
 | `SelfAttention(dimensions:heads:causal:dropout:using:)` | Multi-head self-attention; `causal` hides later tokens; `dropout` drops attention weights in training |
 | `TransformerBlock(dimensions:heads:causal:dropout:using:)` | Pre-norm attention and a ReLU network, each added to its input; `dropout` applies to both |
 

@@ -52,7 +52,29 @@ All take `reduction: .mean` (default), `.sum` or `.none`.
 | LazyLinear and other lazy modules | not provided; Nabla layers take their sizes when created |
 | Module hooks | not provided |
 
+## Convolution, pooling, padding and vision
+
+Everything is channels-last: `[batch, spatial..., channels]`.
+
+| PyTorch | Nabla |
+|---|---|
+| Conv1d, Conv2d, Conv3d | `Conv1D`, `Conv2D`, `Conv3D` (`padding` is a number; no "same" or other padding modes: pad first) |
+| ConvTranspose1d, 2d, 3d | `ConvTranspose`, with one window size per spatial axis |
+| Unfold, Fold | `x.windows(size:...)`, `x.combiningWindows(output:size:...)`; results keep separate window axes |
+| MaxPool1d, 2d, 3d | `x.maxPool(size:stride:padding:dilation:)` |
+| MaxUnpool1d, 2d, 3d | `x.maxPoolIndices(size:stride:)` then `y.maxUnpool(indices, output:)` |
+| AvgPool1d, 2d, 3d | `x.avgPool(size:stride:padding:countPadding:)` |
+| LPPool1d, 2d, 3d | `x.lpPool(p:size:stride:)` |
+| AdaptiveAvgPool, AdaptiveMaxPool 1d to 3d | `x.adaptiveAvgPool(output:)`, `x.adaptiveMaxPool(output:)` |
+| FractionalMaxPool2d, 3d | `x.fractionalMaxPool(size:output:seed:)`; window positions differ from PyTorch's |
+| ReflectionPad, ReplicationPad, ZeroPad, ConstantPad, CircularPad 1d to 3d | `x.padded(_:mode:)` or `Padding`; pairs are listed first axis first (PyTorch lists the last first) |
+| Upsample, UpsamplingNearest2d, UpsamplingBilinear2d | `x.upsampled(to:mode:)` or `Upsample(scale:mode:)`; no bicubic or area modes |
+| PixelShuffle, PixelUnshuffle | `x.pixelShuffled(_:)`, `x.pixelUnshuffled(_:)` |
+| ChannelShuffle | `x.channelShuffled(groups:)` |
+
+Pooling has no `ceil_mode`, and the pooling items are tensor methods, not layers.
+
 ## Still planned
 
-Convolution, pooling, padding, vision, shuffle, normalization, recurrent, transformer and
-utility items. Existing so far: `LayerNorm`, `Conv2D`, `maxPool2d`, `TransformerBlock`.
+Normalization, recurrent, transformer and utility items. Existing so far: `LayerNorm`,
+`TransformerBlock`.

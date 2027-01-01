@@ -235,3 +235,18 @@ results as before.
   `Unflatten`, `LayerStack`.
 - 91 tests pass in debug and release. Alpha dropout keeps mean 0 and variance 1 on normal
   data, checked on 200,000 values.
+
+## 2027-01-01: torch.nn, batch 3 (convolution, pooling, padding, vision)
+
+- 1D, 2D, 3D, grouped, dilated and transposed convolutions; max, average, power, adaptive and
+  fractional pooling; unpooling; four padding modes; upsampling; pixel and channel shuffles.
+- Convolution is checked against plain loops; transposed convolution against the gradient of
+  the convolution.
+- 105 tests pass in debug and release with the device set to `automatic`, `gpu` and `cpu`.
+- `NablaCNN` on the GPU:
+
+```text
+epoch 1: loss 0.31321737, test accuracy 96.5%, training took 19.318589333 seconds
+epoch 2: loss 0.09211689, test accuracy 97.97%, training took 19.332066958 seconds
+epoch 3: loss 0.06854512, test accuracy 97.92%, training took 19.299094292 seconds
+```
