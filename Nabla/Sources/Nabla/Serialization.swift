@@ -26,7 +26,7 @@ public enum WeightError: Error, CustomStringConvertible, Equatable {
 private let weightMagic = Data("NBLA".utf8)
 private let optimizerMagic = Data("NBLO".utf8)
 
-private func tensors<Vector: ParameterVector>(of vector: Vector) -> [Tensor<Float>] {
+func tensors<Vector: ParameterVector>(of vector: Vector) -> [Tensor<Float>] {
   var result: [Tensor<Float>] = []
   var copy = vector
   copy.combine(vector) { value, _ in result.append(value) }
@@ -34,7 +34,7 @@ private func tensors<Vector: ParameterVector>(of vector: Vector) -> [Tensor<Floa
 }
 
 /// `vector` with its tensors replaced, in the order `tensors(of:)` lists them.
-private func replacing<Vector: ParameterVector>(
+func replacing<Vector: ParameterVector>(
   _ vector: Vector, with values: [Tensor<Float>]
 ) -> Vector {
   var result = vector

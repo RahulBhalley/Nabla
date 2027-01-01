@@ -16,8 +16,8 @@ losses are mostly methods and functions, not classes.
 | Softmax2d | `x.softmax()` (channels are last) |
 | Any of the above as a layer | `ActivationLayer(.gelu())`, or `activation:` on `Dense` and `Conv2D` |
 | PReLU, RReLU | `PReLU(channels:)`, `RReLU(lower:upper:seed:)` |
-| MultiheadAttention | planned (`SelfAttention` exists) |
-| AdaptiveLogSoftmaxWithLoss | planned |
+| MultiheadAttention | `MultiheadAttention`, see below |
+| AdaptiveLogSoftmaxWithLoss | `AdaptiveLogSoftmax`, see below |
 
 ## Losses and distances
 
@@ -115,6 +115,26 @@ Not provided: LSTM projections (`proj_size`), packed sequences.
 Masks are additive (0 allows, -infinity forbids); `causalMask(n)` builds one. Padding marks
 ignored tokens with 1. `SelfAttention` and `TransformerBlock` remain as the short forms.
 
-## Still planned
+## Utilities (`torch.nn.utils`)
 
-Utility items.
+| PyTorch | Nabla |
+|---|---|
+| clip_grad_norm_, clip_grads_with_norm_, get_total_norm | `gradient.clipNorm(to:p:)`, `gradient.totalNorm(p:)` |
+| clip_grad_value_ | `gradient.clipValues(to:)` |
+| parameters_to_vector, vector_to_parameters | `model.flattenedParameters()`, `model.setFlattenedParameters(_:)` |
+| weight_norm | `v.weightNormalized(magnitude:)`, used where the weight is used |
+| spectral_norm | `w.spectralNormalized(iterations:)`; it restarts the power iteration on every call |
+| parametrizations.orthogonal | `w.orthogonalized()`, by Gram-Schmidt |
+| parametrize, stateless.functional_call, skip_init | not needed: models are Swift values, so compute a weight in a property or copy the model and change it |
+| prune | `Pruning.smallest`, `.global`, `.random`, `.structured` give masks to multiply by |
+| fuse_conv_bn_eval, fuse_linear_bn_eval | `conv.fused(with: norm)` (2D), `dense.fused(with: norm)` |
+| convert_conv*_weight_memory_format | not needed: Nabla has one layout |
+| rnn.pad_sequence, rnn.unpad_sequence | `padSequences(_:value:)`, `unpadSequences(_:lengths:)` |
+| rnn.PackedSequence and packing | not provided |
+| Flatten, Unflatten | see above |
+
+## Not provided at all
+
+- Module hooks, including the global `register_module_*` ones.
+- Lazy modules and their mixin: layers take their sizes when created.
+- `DataParallel` and `DistributedDataParallel`: Nabla runs on one machine and one GPU.

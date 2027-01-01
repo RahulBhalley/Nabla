@@ -236,6 +236,11 @@ let encoded = encoder(output, mask: causalMask(output.shape[1]))
 `BatchNorm`, `GroupNorm`, `InstanceNorm`, `LayerNorm`, `RMSNorm` and `LocalResponseNorm` take
 `[batch, spatial..., channels]`. Call `BatchNorm` with `mode: .training` while training.
 
+## Utilities
+
+Gradient clipping (`gradient.clipNorm(to:)`), parameters as one vector, weight and spectral
+normalization, pruning masks, batch norm fusing and sequence padding.
+
 ## Activations, losses and distances
 
 [NN.md](NN.md) lists them all beside their PyTorch names.
@@ -249,4 +254,5 @@ gradients in a release build, for example against finite differences.
 
 ## Not there yet
 
-`Float16` layers and mixed precision training, saving dropout and data loader positions, GPU `argmax`.
+`Float16` layers and mixed precision training, saving dropout and data loader positions, GPU
+`argmax`. [NN.md](NN.md) lists the parts of `torch.nn` that are not provided.

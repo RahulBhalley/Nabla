@@ -265,3 +265,12 @@ epoch 3: loss 0.06854512, test accuracy 97.92%, training took 19.299094292 secon
 - Cells, attention and layer stacking are checked against plain loops. A small LSTM learns a
   task that needs memory (loss under 0.05 in 60 steps).
 - 120 tests pass in debug and release with the device set to `automatic`, `gpu` and `cpu`.
+
+## 2027-01-02: torch.nn, batch 6 (utilities) and summary
+
+- Gradient clipping, parameters as one vector, weight, spectral and orthogonal forms,
+  pruning masks, batch norm fusing, sequence padding.
+- 126 tests pass in debug and release with the device set to `automatic`, `gpu` and `cpu`.
+- `NablaMNIST` (97.35%), `NablaCNN` (97.92%) and 500 transformer steps (held-out loss
+  2.2318716) give the same results as before this work.
+- `NN.md` maps all of `torch.nn` to Nabla and says what is not provided and how layers differ.
