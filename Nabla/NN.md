@@ -4,6 +4,17 @@ Where each part of [PyTorch's `torch.nn`](https://docs.pytorch.org/docs/2.16/nn.
 Nabla. Nabla puts channels last (`[batch, height, width, channels]`), and activations and
 losses are mostly methods and functions, not classes.
 
+## Checked against PyTorch
+
+`scripts/torch_fixtures.py` records PyTorch's outputs and gradients, and
+`Tests/NablaTests/TorchComparisonTests.swift` repeats them in Nabla with the same inputs and
+weights. Its header shows how to run both. With PyTorch 2.16.0, all 864 tensors in 236 cases
+agree to within 5e-6, on the CPU and on the GPU.
+
+Not compared: anything random (dropout, `RReLU`, fractional max pooling, random pruning),
+`orthogonalized` (a different method from PyTorch's), and the starting weights of new layers,
+which Nabla draws differently.
+
 ## Activations
 
 | PyTorch | Nabla |

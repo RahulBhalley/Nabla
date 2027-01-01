@@ -284,7 +284,7 @@ private func near(_ a: Tensor<Float>, _ b: Tensor<Float>, _ tolerance: Float = 1
   @Test func adaptiveSoftmax() {
     var generator = SeededGenerator(seed: 2)
     let layer = AdaptiveLogSoftmax(inputs: 16, classes: 20, cutoffs: [4, 10], using: &generator)
-    #expect(layer.head.bias.count == 6 && layer.projections[1].bias.count == 1)
+    #expect(layer.head.shape == [16, 6] && layer.projections[1].shape == [16, 1])
     let x = floats([5, 16])
     let all = layer.logProbabilities(x)
     #expect(all.shape == [5, 20])
@@ -299,7 +299,7 @@ private func near(_ a: Tensor<Float>, _ b: Tensor<Float>, _ tolerance: Float = 1
       checkLayerGradient(x) { layer.loss($0, targets: targets) }
     }
     let g = gradient(at: layer) { $0.loss(x, targets: [0, 1, 2, 3, 5]).item() }
-    #expect(g.head.weight.values.contains { $0 != 0 })
+    #expect(g.head.values.contains { $0 != 0 })
     #expect(layer.predict(x).shape == [5])
   }
 }

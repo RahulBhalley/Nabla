@@ -274,3 +274,14 @@ epoch 3: loss 0.06854512, test accuracy 97.92%, training took 19.299094292 secon
 - `NablaMNIST` (97.35%), `NablaCNN` (97.92%) and 500 transformer steps (held-out loss
   2.2318716) give the same results as before this work.
 - `NN.md` maps all of `torch.nn` to Nabla and says what is not provided and how layers differ.
+
+## 2027-01-02: compared with PyTorch 2.16.0
+
+- 236 cases, 864 outputs and gradients. Two differences, both fixed:
+  pruning a half count rounded up where PyTorch rounds to even, and `AdaptiveLogSoftmax` had
+  biases where PyTorch has none.
+- All agree to within 5e-6 on the CPU and the GPU, in debug and release.
+
+```text
+TORCH compared 864 tensors in 236 cases, 0 differ
+```

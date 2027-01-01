@@ -129,7 +129,9 @@ public enum Pruning {
   private static func mask(_ shape: [Int], removing order: [Int], _ amount: Float) -> Tensor<Float> {
     precondition(amount >= 0 && amount <= 1, "the amount is a fraction")
     var values = [Float](repeating: 1, count: order.count)
-    for index in order.prefix(Int((Float(order.count) * amount).rounded())) { values[index] = 0 }
+    // Halves round to the even number, as in PyTorch.
+    let count = Int((Float(order.count) * amount).rounded(.toNearestOrEven))
+    for index in order.prefix(count) { values[index] = 0 }
     return Tensor(shape: shape, values: values)
   }
 
