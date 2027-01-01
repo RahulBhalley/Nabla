@@ -250,3 +250,10 @@ epoch 1: loss 0.31321737, test accuracy 96.5%, training took 19.318589333 second
 epoch 2: loss 0.09211689, test accuracy 97.97%, training took 19.332066958 seconds
 epoch 3: loss 0.06854512, test accuracy 97.92%, training took 19.299094292 seconds
 ```
+
+## 2027-01-01: torch.nn, batch 4 (normalization)
+
+- `BatchNorm`, `GroupNorm`, `InstanceNorm`, `RMSNorm`, `LocalResponseNorm`.
+- Weight files now include batch statistics after the parameters. Files for models without
+  batch normalization are unchanged.
+- 109 tests pass in debug and release with the device set to `automatic`, `gpu` and `cpu`.

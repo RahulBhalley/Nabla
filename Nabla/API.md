@@ -218,6 +218,11 @@ unchanged.
 `scripts/swiftw run NablaCNN -c release` (MNIST) and `scripts/swiftw run NablaText -c release`
 (a small character transformer trained on this repository's `docs`).
 
+## Normalization
+
+`BatchNorm`, `GroupNorm`, `InstanceNorm`, `LayerNorm`, `RMSNorm` and `LocalResponseNorm` take
+`[batch, spatial..., channels]`. Call `BatchNorm` with `mode: .training` while training.
+
 ## Activations, losses and distances
 
 [NN.md](NN.md) lists them all beside their PyTorch names.

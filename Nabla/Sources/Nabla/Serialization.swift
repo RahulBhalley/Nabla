@@ -46,6 +46,13 @@ private func replacing<Vector: ParameterVector>(
   return result
 }
 
+/// The batch normalization statistics inside a model, in the order the model declares them.
+private func statistics(in value: Any) -> [RunningStatistics] {
+  if let found = value as? RunningStatistics { return [found] }
+  if value is Tensor<Float> || value is RandomSource { return [] }
+  return Mirror(reflecting: value).children.flatMap { statistics(in: $0.value) }
+}
+
 private struct Writer {
   var data: Data
 
@@ -130,14 +137,23 @@ extension ParameterContainer {
   public func saveWeights(to url: URL) throws {
     var writer = Writer(data: weightMagic)
     writer.number(UInt64(1))
-    writer.tensors(tensors(of: parameterValues))
+    writer.tensors(
+      tensors(of: parameterValues) + statistics(in: self).flatMap { [$0.mean, $0.variance] })
     try writer.data.write(to: url, options: .atomic)
   }
 
-  /// Replaces every parameter. The model is left unchanged if the file does not match it.
+  /// Replaces every parameter and batch statistic. The model is left unchanged if the file
+  /// does not match it.
   public mutating func loadWeights(from url: URL) throws {
     var reader = try Reader(url, magic: weightMagic)
-    let loaded = try reader.tensors(matching: tensors(of: parameterValues))
+    let parameters = tensors(of: parameterValues)
+    let records = statistics(in: self)
+    var loaded = try reader.tensors(
+      matching: parameters + records.flatMap { [$0.mean, $0.variance] })
+    for record in records.reversed() {
+      record.variance = loaded.removeLast()
+      record.mean = loaded.removeLast()
+    }
     parameterValues = replacing(parameterValues, with: loaded)
   }
 }

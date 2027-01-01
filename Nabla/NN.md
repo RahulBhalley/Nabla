@@ -74,7 +74,22 @@ Everything is channels-last: `[batch, spatial..., channels]`.
 
 Pooling has no `ceil_mode`, and the pooling items are tensor methods, not layers.
 
+## Normalization
+
+| PyTorch | Nabla |
+|---|---|
+| BatchNorm1d, 2d, 3d | `BatchNorm(channels:momentum:epsilon:)`, always with scale, offset and recorded statistics |
+| GroupNorm | `GroupNorm(groups:channels:)` |
+| InstanceNorm1d, 2d, 3d | `InstanceNorm()` (PyTorch's defaults: nothing learned or recorded); `GroupNorm` with one group per channel for the learned form |
+| LayerNorm | `LayerNorm(dimensions:)`, over the last axis only |
+| RMSNorm | `RMSNorm(dimensions:)` |
+| LocalResponseNorm | `LocalResponseNorm(size:)` or `x.localResponseNormalized(size:)` |
+| SyncBatchNorm | not provided: Nabla runs on one device |
+| Lazy forms | not provided |
+
+`BatchNorm`'s recorded statistics are shared between copies of a model, and `saveWeights` and
+`loadWeights` include them.
+
 ## Still planned
 
-Normalization, recurrent, transformer and utility items. Existing so far: `LayerNorm`,
-`TransformerBlock`.
+Recurrent, transformer and utility items. Existing so far: `TransformerBlock`.
