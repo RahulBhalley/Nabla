@@ -1,3 +1,4 @@
+import Darwin
 import Nabla
 
 // Times matmul on sizes that matter for training. Best of several runs.
@@ -29,4 +30,31 @@ for (name, operation) in operations {
   for _ in 0..<5 { best = min(best, clock.measure { sink += operation().values[0] }) }
   let milliseconds = Double(best.components.attoseconds) / 1e15 + Double(best.components.seconds) * 1e3
   print("\(name) of 1M: \((milliseconds * 100).rounded() / 100) ms")
+}
+
+// Whole training steps: forward, gradient and Adam, on made-up data.
+for (hidden, batch) in [(128, 128), (2048, 512), (4096, 1024)] {
+  var model = Sequential(
+    Dense(inputs: 784, outputs: hidden, activation: .relu, using: &generator),
+    Dense(inputs: hidden, outputs: 10, using: &generator))
+  var optimizer = Adam(for: model)
+  let images = Tensor<Float>.randomUniform([batch, 784], using: &generator)
+  let labels = Tensor<Int32>(shape: [batch], values: (0..<batch).map { Int32($0 % 10) })
+  func step() {
+    let (loss, gradient) = valueWithGradient(at: model) {
+      softmaxCrossEntropy(logits: $0(images, mode: .training), labels: labels)
+    }
+    optimizer.update(&model, with: gradient)
+    sink += loss
+  }
+  step()  // warm up
+  let elapsed = clock.measure {
+    for _ in 0..<20 { step() }
+    sink += model.first.weight.values[0]
+    Compute.synchronize()
+  }
+  let milliseconds = (Double(elapsed.components.attoseconds) / 1e15 + Double(elapsed.components.seconds) * 1e3) / 20
+  var usage = rusage()
+  getrusage(RUSAGE_SELF, &usage)
+  print("step hidden \(hidden) batch \(batch): \((milliseconds * 100).rounded() / 100) ms, peak \(usage.ru_maxrss / 1_048_576) MB")
 }

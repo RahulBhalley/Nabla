@@ -42,7 +42,7 @@ The current API is documented in [API.md](API.md). The decisions behind it:
 | 0 | Toolchain and spike | A custom type differentiates, and `@Model` works with the compiler's derivative code |
 | 1 | CPU tensor and operations | All derivative rules pass finite-difference checks |
 | 2 | Layers, losses, optimizers | XOR and MNIST train; a playground or command-line demo runs |
-| 3 | Metal backend (matmul done; tensors still live in main memory) | Same tests pass on GPU; speed measured against CPU |
+| 3 | Metal backend (done; `automatic` device choice is still cautious) | Same tests pass on GPU; speed measured against CPU |
 | 4 | Data loading, saving weights, convolution, attention | A small transformer trains |
 
 ## Risks and open questions

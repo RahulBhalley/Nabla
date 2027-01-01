@@ -44,9 +44,12 @@ extension Tensor where Element: FloatingElement {
     let axis = normalized(axis: axis)
     let (outer, size, inner) = blocks(axis)
     precondition(size > 0, "max over an empty axis")
-    let result = Element.maximum(values, outer: outer, size: size, inner: inner)
     var newShape = shape
     newShape.remove(at: axis)
+    if let result = gpuMaximum(outer: outer, size: size, inner: inner, shape: newShape) {
+      return result
+    }
+    let result = Element.maximum(values, outer: outer, size: size, inner: inner)
     return Tensor(shape: newShape, values: result)
   }
 
@@ -55,6 +58,7 @@ extension Tensor where Element: FloatingElement {
     let axis = normalized(axis: axis)
     let (outer, size, inner) = blocks(axis)
     precondition(size > 0, "argmax over an empty axis")
+    let values = self.values
     var result = [Int32]()
     for o in 0..<outer {
       for i in 0..<inner {

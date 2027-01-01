@@ -4,6 +4,7 @@ extension Tensor where Element: FloatingElement {
   public func rows(_ indices: [Int32]) -> Tensor {
     precondition(rank >= 1, "rows() needs at least one axis")
     let width = elementCount(Array(shape.dropFirst()))
+    let values = self.values
     var result = [Element]()
     result.reserveCapacity(indices.count * width)
     for index in indices {
@@ -23,11 +24,12 @@ extension Tensor where Element: FloatingElement {
     let width = elementCount(Array(source.dropFirst()))
     return (value, { v in
       let v = v.expanded(to: out)
-      var result = Tensor.zeros(source)
+      let tangent = v.values
+      var result = [Element](repeating: 0, count: elementCount(source))
       for (position, index) in indices.enumerated() {
-        for k in 0..<width { result.values[Int(index) * width + k] += v.values[position * width + k] }
+        for k in 0..<width { result[Int(index) * width + k] += tangent[position * width + k] }
       }
-      return result
+      return Tensor(shape: source, values: result)
     })
   }
 }

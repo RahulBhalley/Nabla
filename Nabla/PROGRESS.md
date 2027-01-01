@@ -108,3 +108,41 @@ epoch 5: loss 0.07167405, test accuracy 97.37%, training took 3.370948583 second
 Reading it: 10 times faster than milestone 2. The GPU is no help yet: each call copies its data
 to the GPU and waits, and the shader is untuned. Small differences in loss and accuracy come
 from adding floating point numbers in a different order.
+
+## 2027-01-01: GPU storage redesign
+
+- A tensor's values can now stay on the GPU. Operations are queued and nothing waits until a
+  result is read.
+- GPU kernels for elementwise math, broadcasting, transpose, sum, mean, max and matmul.
+  Slicing, joining, row selection and argmax still run on the CPU.
+- 44 tests passed in debug and release with the device set to `automatic`, `gpu` and `cpu`.
+  Breaking the reduction shader on purpose made 27 checks fail.
+- One new test first failed because it expected too much learning from made-up labels. CPU
+  and GPU losses agreed; the expectation was relaxed.
+
+Training step time (`NablaBench`, release; forward, gradient and Adam, made-up data):
+
+| Hidden size, batch | cpu | automatic | gpu |
+|---|---|---|---|
+| 128, 128 | 4.7 to 7.3 ms | 4.7 to 4.9 ms | 1.8 to 1.9 ms |
+| 2048, 512 | 100 ms | 25 to 43 ms | 20 to 21 ms |
+| 4096, 1024 | 408 ms | 76 to 87 ms | 66 to 68 ms |
+
+Peak memory stayed under 350 MB. One early `cpu` reading of 15 ms for the small size did not
+repeat.
+
+MNIST with `NABLA_DEVICE=gpu`:
+
+```text
+epoch 1: loss 0.35788742, test accuracy 94.61%, training took 0.854659542 seconds
+epoch 2: loss 0.15997727, test accuracy 96.36%, training took 0.894425083 seconds
+epoch 3: loss 0.113774695, test accuracy 96.8%, training took 1.150737417 seconds
+epoch 4: loss 0.08893819, test accuracy 97.15%, training took 1.186795792 seconds
+epoch 5: loss 0.0716548, test accuracy 97.35000000000001%, training took 1.17049575 seconds
+```
+
+On the default device MNIST takes 1.6 s per epoch, as before.
+
+Reading it: for training, `gpu` is the fastest setting at every size measured. `automatic` is
+still cautious. Lowering its matmul threshold to 8M made MNIST slower (2.2 to 2.9 s), because
+work moved back and forth between CPU and GPU, so the threshold was left at 500M.

@@ -2,10 +2,10 @@ import Foundation
 
 /// Where matrix products run.
 public enum Device: String, Sendable {
-  /// The GPU for large `Float` products when there is one, otherwise the CPU.
+  /// The GPU for large `Float` operations and for data already there, otherwise the CPU.
   case automatic
   case cpu
-  /// Every `Float` product on the GPU. `Double` has no GPU support and stays on the CPU.
+  /// Every supported `Float` operation on the GPU. `Double` stays on the CPU.
   case gpu
 }
 
@@ -23,30 +23,17 @@ public enum Compute {
   }()
 
   public static var isGPUAvailable: Bool { MetalBackend.shared != nil }
-}
 
-/// In `.automatic`, products with at least this many multiply-adds go to the GPU. Measured
-/// with NablaBench: the CPU kernel is as fast or faster below this.
-let gpuWork = 500_000_000
+  /// Waits until all queued GPU work has finished. Reading values already waits for what
+  /// it needs; this is for timing.
+  public static func synchronize() { MetalBackend.shared?.synchronize() }
+}
 
 extension Float {
   public static func matrixProduct(
     _ left: [Float], _ right: [Float], batches: Int, rows: Int, inner: Int, columns: Int
   ) -> [Float] {
-    let device = Compute.device
-    let empty = batches * rows * inner * columns == 0
-    let useGPU =
-      !empty
-      && (device == .gpu
-        || (device == .automatic && rows * inner * columns >= gpuWork
-          && MetalBackend.shared != nil))
-    guard useGPU else {
-      return cpuMatrixProduct(
-        left, right, batches: batches, rows: rows, inner: inner, columns: columns)
-    }
-    guard let metal = MetalBackend.shared else { preconditionFailure("there is no Metal GPU") }
-    return metal.matrixProduct(
-      left, right, batches: batches, rows: rows, inner: inner, columns: columns)
+    cpuMatrixProduct(left, right, batches: batches, rows: rows, inner: inner, columns: columns)
   }
 }
 

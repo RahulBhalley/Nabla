@@ -1,7 +1,7 @@
 extension Tensor where Element: FloatingElement {
   /// The same elements in a new shape.
   @differentiable(reverse)
-  public func reshaped(to newShape: [Int]) -> Tensor { Tensor(shape: newShape, values: values) }
+  public func reshaped(to newShape: [Int]) -> Tensor { Tensor(shape: newShape, storage: storage) }
 
   /// Reorders the axes. Without an argument, reverses them.
   @differentiable(reverse)
@@ -10,6 +10,7 @@ extension Tensor where Element: FloatingElement {
     precondition(order.sorted() == Array(0..<rank), "\(order) is not a permutation of rank \(rank)")
     let strides = rowMajorStrides(shape)
     let newShape = order.map { shape[$0] }
+    if let result = gpuStrided(newShape, order.map { strides[$0] }) { return result }
     let offsets = sourceOffsets(shape: newShape, strides: order.map { strides[$0] })
     return Tensor(shape: newShape, values: Element.gather(values, at: offsets))
   }
@@ -86,11 +87,9 @@ extension Tensor where Element: FloatingElement {
     let old = shape
     let value = Tensor(shape: newShape, values: Element.gather(values, at: offsets))
     return (value, { v in
-      var result = Tensor.zeros(old)
-      for (element, offset) in zip(v.expanded(to: newShape).values, offsets) {
-        result.values[offset] = element
-      }
-      return result
+      let placed = Element.scatterAdd(
+        v.expanded(to: newShape).values, at: offsets, count: elementCount(old))
+      return Tensor(shape: old, values: placed)
     })
   }
 

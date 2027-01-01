@@ -1,8 +1,17 @@
 /// A multidimensional array with value semantics, stored contiguously in row-major order.
 public struct Tensor<Element: TensorElement>: Sendable, Equatable {
   public private(set) var shape: [Int]
-  /// Elements in row-major order. Swift arrays copy on write.
-  public internal(set) var values: [Element]
+  /// Immutable, so copies of a tensor share it.
+  let storage: Storage<Element>
+
+  /// Elements in row-major order. Reading them waits for any GPU work that produces them.
+  public var values: [Element] { storage.array }
+
+  init(shape: [Int], storage: Storage<Element>) {
+    precondition(elementCount(shape) == storage.count, "shape \(shape) does not fit storage")
+    self.shape = shape
+    self.storage = storage
+  }
 
   public init(shape: [Int], values: [Element]) {
     precondition(shape.allSatisfy { $0 >= 0 }, "shape \(shape) has a negative size")
@@ -10,7 +19,11 @@ public struct Tensor<Element: TensorElement>: Sendable, Equatable {
       elementCount(shape) == values.count,
       "shape \(shape) needs \(elementCount(shape)) values, got \(values.count)")
     self.shape = shape
-    self.values = values
+    self.storage = Storage(values)
+  }
+
+  public static func == (lhs: Tensor, rhs: Tensor) -> Bool {
+    lhs.shape == rhs.shape && (lhs.storage === rhs.storage || lhs.values == rhs.values)
   }
 
   /// A rank 0 tensor.
@@ -21,7 +34,7 @@ public struct Tensor<Element: TensorElement>: Sendable, Equatable {
   }
 
   public var rank: Int { shape.count }
-  public var count: Int { values.count }
+  public var count: Int { storage.count }
 
   public static func zeros(_ shape: [Int]) -> Tensor {
     Tensor(shape: shape, repeating: .zeroValue)

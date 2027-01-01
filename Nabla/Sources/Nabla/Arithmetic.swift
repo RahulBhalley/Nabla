@@ -83,6 +83,22 @@ extension Tensor where Element: FloatingElement {
     })
   }
 
+  @derivative(of: *, wrt: lhs)
+  @usableFromInline
+  static func vjpScaleTensor(lhs: Tensor, rhs: Element) -> (
+    value: Tensor, pullback: (Tensor) -> Tensor
+  ) {
+    (lhs * rhs, { v in v.expanded(to: lhs.shape) * rhs })
+  }
+
+  @derivative(of: /, wrt: lhs)
+  @usableFromInline
+  static func vjpDivideTensorByScalar(lhs: Tensor, rhs: Element) -> (
+    value: Tensor, pullback: (Tensor) -> Tensor
+  ) {
+    (lhs / rhs, { v in v.expanded(to: lhs.shape) / rhs })
+  }
+
   @derivative(of: *)
   @usableFromInline
   static func vjpScale(lhs: Tensor, rhs: Element) -> (

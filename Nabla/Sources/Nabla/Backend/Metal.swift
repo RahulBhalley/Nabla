@@ -1,4 +1,5 @@
-import Metal
+import Foundation
+@preconcurrency import Metal
 
 /// Our Metal matrix multiply. Each threadgroup is one SIMD group computing a 16x16 tile of
 /// the result from 8x8 pieces. Interior tiles read the buffers directly; pieces that hang
@@ -79,44 +80,176 @@ private let shaderSource = """
   }
   """
 
-/// Metal objects are safe to use from several threads; encoders are made per call.
+/// Elementwise, strided read and reduction kernels. Codes match GPUOperations.swift.
+private let elementwiseSource = """
+  #include <metal_stdlib>
+  using namespace metal;
+
+  kernel void unary(
+      device const float* x [[buffer(0)]], device float* out [[buffer(1)]],
+      constant uint* p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    const float v = x[i];
+    const float s = as_type<float>(p[1]);
+    float r = 0.0f;
+    switch (p[0]) {
+      case 0: r = -v; break;
+      case 1: r = exp(v); break;
+      case 2: r = log(v); break;
+      case 3: r = sqrt(v); break;
+      case 4: r = tanh(v); break;
+      case 5: r = v > 0.0f ? v : 0.0f; break;
+      case 6: r = 1.0f / (1.0f + exp(-v)); break;
+      case 7: r = v * s; break;
+      case 8: r = v / s; break;
+      case 9: r = pow(v, s); break;
+      case 10: r = 1.0f / v; break;
+      case 11: r = 1.0f / (2.0f * v); break;
+      case 12: r = 1.0f - v * v; break;
+      case 13: r = v > 0.0f ? 1.0f : 0.0f; break;
+      case 14: r = v * (1.0f - v); break;
+      case 15: r = s * pow(v, s - 1.0f); break;
+    }
+    out[i] = r;
+  }
+
+  kernel void binary(
+      device const float* a [[buffer(0)]], device const float* b [[buffer(1)]],
+      device float* out [[buffer(2)]], constant uint* p [[buffer(3)]],
+      uint i [[thread_position_in_grid]]) {
+    const float x = a[i * p[1]];
+    const float y = b[i * p[2]];
+    float r = 0.0f;
+    switch (p[0]) {
+      case 0: r = x + y; break;
+      case 1: r = x - y; break;
+      case 2: r = x * y; break;
+      case 3: r = x / y; break;
+      case 4: r = x == y ? 1.0f : 0.0f; break;
+    }
+    out[i] = r;
+  }
+
+  // p: rank, 8 sizes, 8 strides.
+  kernel void strided(
+      device const float* x [[buffer(0)]], device float* out [[buffer(1)]],
+      constant uint* p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    uint rest = i;
+    uint offset = 0;
+    for (int axis = int(p[0]) - 1; axis >= 0; axis--) {
+      offset += (rest % p[1 + axis]) * p[9 + axis];
+      rest /= p[1 + axis];
+    }
+    out[i] = x[offset];
+  }
+
+  // p: size, inner, chunk, chunks, largest. Input [outer, size, inner].
+  kernel void reduce(
+      device const float* x [[buffer(0)]], device float* out [[buffer(1)]],
+      constant uint* p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    const uint size = p[0], inner = p[1], chunk = p[2], chunks = p[3];
+    const uint column = i % inner;
+    const uint part = (i / inner) % chunks;
+    const uint outer = i / (inner * chunks);
+    const uint first = part * chunk;
+    const uint last = min(first + chunk, size);
+    const uint base = outer * size * inner + column;
+    float result = p[4] ? x[base + first * inner] : 0.0f;
+    for (uint k = p[4] ? first + 1 : first; k < last; k++) {
+      const float v = x[base + k * inner];
+      if (p[4]) {
+        if (v > result || isnan(v)) result = v;
+      } else {
+        result += v;
+      }
+    }
+    out[i] = result;
+  }
+  """
+
+enum MetalKernel: String, CaseIterable {
+  case unary, binary, strided, reduce
+}
+
+/// One serial queue of GPU work. Dispatches are collected into a command buffer and run in
+/// order; nothing waits until somebody reads a result.
 final class MetalBackend: @unchecked Sendable {
   static let shared = MetalBackend()
 
+  /// Dispatches per command buffer before it is sent to the GPU.
+  private static let batchSize = 32
+  /// Command buffers the CPU may run ahead by, which bounds the memory held by queued work.
+  private static let maximumInFlight = 4
+
   private let device: MTLDevice
   private let queue: MTLCommandQueue
-  private let pipeline: MTLComputePipelineState
+  private var pipelines: [MetalKernel: MTLComputePipelineState] = [:]
+  private let matrixPipeline: MTLComputePipelineState
+
+  // Guarded by `lock`.
+  private let lock = NSLock()
+  private var commands: MTLCommandBuffer?
+  private var encoder: MTLComputeCommandEncoder?
+  private var encoded = 0
+  private var inFlight: [MTLCommandBuffer] = []
 
   private init?() {
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue()
     else { return nil }
+    // Keep NaN and infinity behaving as they do on the CPU.
+    let options = MTLCompileOptions()
+    if #available(macOS 15, *) { options.mathMode = .safe } else { options.fastMathEnabled = false }
     do {
-      let library = try device.makeLibrary(source: shaderSource, options: nil)
-      guard let function = library.makeFunction(name: "matrix_product") else { return nil }
-      let pipeline = try device.makeComputePipelineState(function: function)
-      // The kernel assumes 32 wide SIMD groups, which Apple GPUs have.
-      guard pipeline.threadExecutionWidth == 32 else { return nil }
-      self.pipeline = pipeline
+      func pipeline(_ library: MTLLibrary, _ name: String) throws -> MTLComputePipelineState {
+        try device.makeComputePipelineState(function: library.makeFunction(name: name)!)
+      }
+      let matrix = try device.makeLibrary(source: shaderSource, options: options)
+      matrixPipeline = try pipeline(matrix, "matrix_product")
+      let elementwise = try device.makeLibrary(source: elementwiseSource, options: options)
+      for kernel in MetalKernel.allCases {
+        pipelines[kernel] = try pipeline(elementwise, kernel.rawValue)
+      }
     } catch {
-      preconditionFailure("our Metal shader failed to compile: \(error)")
+      preconditionFailure("our Metal shaders failed to compile: \(error)")
     }
+    // The matrix kernel assumes 32 wide SIMD groups, which Apple GPUs have.
+    guard matrixPipeline.threadExecutionWidth == 32 else { return nil }
     self.device = device
     self.queue = queue
   }
 
-  func matrixProduct(
-    _ left: [Float], _ right: [Float], batches: Int, rows: Int, inner: Int, columns: Int
-  ) -> [Float] {
-    let count = batches * rows * columns
-    // Command buffers and Metal buffers are autoreleased; free them per call.
-    return autoreleasepool {
-      guard let a = buffer(left), let b = buffer(right),
-        let c = device.makeBuffer(length: count * 4, options: .storageModeShared),
-        let commands = queue.makeCommandBuffer(),
-        let encoder = commands.makeComputeCommandEncoder()
-      else { preconditionFailure("the GPU is out of memory") }
+  func makeBuffer(copying bytes: UnsafeRawBufferPointer) -> MTLBuffer {
+    guard
+      let buffer = device.makeBuffer(
+        bytes: bytes.baseAddress!, length: bytes.count, options: .storageModeShared)
+    else { preconditionFailure("the GPU is out of memory") }
+    return buffer
+  }
 
+  /// Queues one kernel. Inputs take the first buffer slots, then the output, then parameters.
+  func run<Element>(
+    _ kernel: MetalKernel, inputs: [MTLBuffer], outputBytes: Int, parameters: [UInt32],
+    threads: Int
+  ) -> Storage<Element>.Resident {
+    let pipeline = pipelines[kernel]!
+    return encode(outputBytes: outputBytes) { encoder, output in
       encoder.setComputePipelineState(pipeline)
+      for (index, input) in inputs.enumerated() { encoder.setBuffer(input, offset: 0, index: index) }
+      encoder.setBuffer(output, offset: 0, index: inputs.count)
+      parameters.withUnsafeBytes {
+        encoder.setBytes($0.baseAddress!, length: $0.count, index: inputs.count + 1)
+      }
+      let width = pipeline.maxTotalThreadsPerThreadgroup
+      encoder.dispatchThreads(
+        MTLSize(width: threads, height: 1, depth: 1),
+        threadsPerThreadgroup: MTLSize(width: min(width, threads), height: 1, depth: 1))
+    }
+  }
+
+  func matrixProduct<Element>(
+    _ a: MTLBuffer, _ b: MTLBuffer, batches: Int, rows: Int, inner: Int, columns: Int
+  ) -> Storage<Element>.Resident {
+    encode(outputBytes: batches * rows * columns * 4) { encoder, output in
+      encoder.setComputePipelineState(matrixPipeline)
       var shape = (UInt32(rows), UInt32(inner), UInt32(columns))
       encoder.setBytes(&shape, length: 12, index: 3)
       let grid = MTLSize(width: (columns + 15) / 16, height: (rows + 15) / 16, depth: 1)
@@ -124,22 +257,64 @@ final class MetalBackend: @unchecked Sendable {
       for batch in 0..<batches {
         encoder.setBuffer(a, offset: batch * rows * inner * 4, index: 0)
         encoder.setBuffer(b, offset: batch * inner * columns * 4, index: 1)
-        encoder.setBuffer(c, offset: batch * rows * columns * 4, index: 2)
+        encoder.setBuffer(output, offset: batch * rows * columns * 4, index: 2)
         encoder.dispatchThreadgroups(grid, threadsPerThreadgroup: group)
       }
-      encoder.endEncoding()
-      commands.commit()
-      commands.waitUntilCompleted()
-      precondition(
-        commands.status == .completed, "GPU work failed: \(String(describing: commands.error))")
-      let output = c.contents().bindMemory(to: Float.self, capacity: count)
-      return Array(UnsafeBufferPointer(start: output, count: count))
     }
   }
 
-  private func buffer(_ values: [Float]) -> MTLBuffer? {
-    values.withUnsafeBytes {
-      device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
+  private func encode<Element>(
+    outputBytes: Int, _ body: (MTLComputeCommandEncoder, MTLBuffer) -> Void
+  ) -> Storage<Element>.Resident {
+    lock.lock()
+    defer { lock.unlock() }
+    // Command buffers and encoders are autoreleased; drain them as we go.
+    return autoreleasepool {
+      if commands == nil {
+        commands = queue.makeCommandBuffer()
+        encoder = commands?.makeComputeCommandEncoder()
+      }
+      guard let commands, let encoder,
+        let output = device.makeBuffer(length: outputBytes, options: .storageModeShared)
+      else { preconditionFailure("the GPU is out of memory") }
+      body(encoder, output)
+      encoded += 1
+      if encoded >= Self.batchSize { submit() }
+      return Storage<Element>.Resident(buffer: output, pending: commands)
     }
+  }
+
+  /// Sends the open command buffer to the GPU. The lock must be held.
+  private func submit() {
+    guard let commands, let encoder else { return }
+    encoder.endEncoding()
+    commands.commit()
+    inFlight.append(commands)
+    self.commands = nil
+    self.encoder = nil
+    encoded = 0
+    while inFlight.count > Self.maximumInFlight { complete(inFlight.removeFirst()) }
+  }
+
+  private func complete(_ buffer: MTLCommandBuffer) {
+    buffer.waitUntilCompleted()
+    precondition(
+      buffer.status == .completed, "GPU work failed: \(String(describing: buffer.error))")
+  }
+
+  /// Waits for one command buffer, sending it first if it is still open.
+  func finish(_ buffer: MTLCommandBuffer) {
+    lock.lock()
+    if buffer === commands { submit() }
+    lock.unlock()
+    complete(buffer)
+  }
+
+  func synchronize() {
+    lock.lock()
+    defer { lock.unlock() }
+    submit()
+    for buffer in inFlight { complete(buffer) }
+    inFlight = []
   }
 }

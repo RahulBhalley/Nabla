@@ -83,21 +83,28 @@ Wrong shapes stop the program with a message.
 
 ## Devices
 
-Matrix products can run on the CPU or on the GPU through our own Metal shader. Everything else
-runs on the CPU. Tensors live in main memory, so each GPU call copies its inputs and result.
+`Float` operations can run on the CPU or on the GPU through our own Metal shaders. On the GPU,
+results stay there and operations are queued; reading `values`, `item()` or a subscript waits
+for them.
 
 | Setting | Meaning |
 |---|---|
-| `.automatic` (default) | GPU for `Float` products of 500M multiply-adds or more |
+| `.automatic` (default) | GPU for very large operations and for data already there |
 | `.cpu` | CPU only |
-| `.gpu` | Every `Float` product on the GPU; `Double` stays on the CPU |
+| `.gpu` | Every supported `Float` operation on the GPU; `Double` stays on the CPU |
+
+**For training, use `.gpu`**: it was fastest at every model size measured.
 
 ```swift
-let product = Compute.$device.withValue(.gpu) { matmul(a, b) }
+Compute.$device.withValue(.gpu) {
+  // build the model and train
+}
 ```
 
 `NABLA_DEVICE=cpu|gpu|automatic` sets the default for a run. `Compute.isGPUAvailable` says
-whether there is a usable GPU. `scripts/swiftw run NablaBench -c release` times both.
+whether there is a usable GPU, and `Compute.synchronize()` waits for queued work, for timing.
+Slicing, joining, `rows`, `argmax` and the binary cross entropy value run on the CPU.
+`scripts/swiftw run NablaBench -c release` times operations and training steps.
 
 ## Models
 
@@ -144,4 +151,4 @@ Create the optimizer for one model, then call `update(&model, with: gradient)`.
 
 ## Not there yet
 
-GPU kernels beyond matmul, tensors that stay on the GPU, convolution, attention, `Float16`, data loader, saving and loading weights.
+GPU kernels for slicing, joining and row selection, convolution, attention, `Float16`, data loader, saving and loading weights.
