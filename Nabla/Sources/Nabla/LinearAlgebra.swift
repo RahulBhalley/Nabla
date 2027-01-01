@@ -1,4 +1,5 @@
 /// Matrix product over the last two axes. Leading axes are broadcast as batches.
+@differentiable(reverse)
 public func matmul<Element: FloatingElement>(
   _ a: Tensor<Element>, _ b: Tensor<Element>
 ) -> Tensor<Element> {

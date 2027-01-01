@@ -1,0 +1,61 @@
+/// Stochastic gradient descent with optional momentum.
+public struct SGD<Model: ParameterContainer> {
+  public var learningRate: Float
+  public var momentum: Float
+  private var velocity = Model.TangentVector.zero
+
+  public init(for model: Model, learningRate: Float, momentum: Float = 0) {
+    self.learningRate = learningRate
+    self.momentum = momentum
+  }
+
+  public mutating func update(_ model: inout Model, with gradient: Model.TangentVector) {
+    let momentum = self.momentum
+    velocity.combine(gradient) { v, g in v = v * momentum + g }
+    model.move(by: velocity.scaled(by: -learningRate))
+  }
+}
+
+/// Adam. With `weightDecay` above zero it is AdamW: decay is applied to every
+/// parameter, biases included, separately from the gradient.
+public struct Adam<Model: ParameterContainer> {
+  public var learningRate: Float
+  public var beta1: Float
+  public var beta2: Float
+  public var epsilon: Float
+  public var weightDecay: Float
+  private var first = Model.TangentVector.zero
+  private var second = Model.TangentVector.zero
+  private var steps = 0
+
+  public init(
+    for model: Model, learningRate: Float = 0.001, beta1: Float = 0.9, beta2: Float = 0.999,
+    epsilon: Float = 1e-8, weightDecay: Float = 0
+  ) {
+    self.learningRate = learningRate
+    self.beta1 = beta1
+    self.beta2 = beta2
+    self.epsilon = epsilon
+    self.weightDecay = weightDecay
+  }
+
+  public mutating func update(_ model: inout Model, with gradient: Model.TangentVector) {
+    steps += 1
+    let (beta1, beta2, epsilon) = (self.beta1, self.beta2, self.epsilon)
+    first.combine(gradient) { m, g in m = m * beta1 + g * (1 - beta1) }
+    second.combine(gradient) { v, g in v = v * beta2 + g * g * (1 - beta2) }
+
+    // Correct the bias towards zero in the early steps.
+    let correction1 = 1 - Float.power(beta1, Float(steps))
+    let correction2 = 1 - Float.power(beta2, Float(steps))
+    var step = first.scaled(by: 1 / correction1)
+    step.combine(second) { s, v in
+      s = s / ((v / correction2).sqrt() + Tensor.full(v.shape, epsilon))
+    }
+    if weightDecay != 0 {
+      let decay = weightDecay
+      step.combine(model.parameterValues) { s, value in s = s + value * decay }
+    }
+    model.move(by: step.scaled(by: -learningRate))
+  }
+}

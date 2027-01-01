@@ -1,8 +1,7 @@
 # Nabla: design draft
 
 `Nabla` is a working name. This is a deep learning library written from the ground up in Swift.
-Status: milestones 0 and 1 are done (`scripts/swiftw test`, 2027-01-01). Sketches for layers,
-optimizers and data are still targets.
+Status: see [PROGRESS.md](PROGRESS.md).
 
 ## Rules
 
@@ -25,113 +24,16 @@ flowchart TD
   Swift -.-> Layers
 ```
 
-## Scalars
+## API
 
-Swift already differentiates `Float` and `Double`, so there is no scalar type of our own.
-We define which types a tensor may hold:
+The current API is documented in [API.md](API.md). The decisions behind it:
 
-```swift
-public protocol TensorElement: BitwiseCopyable, Sendable, Equatable {}   // Float, Float16, Int32, Bool
-public protocol FloatingElement: TensorElement, BinaryFloatingPoint, Differentiable {}
-```
-
-## Tensor
-
-```swift
-public struct Tensor<Element: TensorElement>: Sendable, Equatable {
-    public private(set) var shape: [Int]
-    public internal(set) var values: [Element]   // contiguous, row-major, copy on write
-}
-
-extension Tensor: Differentiable where Element: FloatingElement {
-    public typealias TangentVector = Tensor
-    public mutating func move(by offset: Tensor) { /* adds, keeps self.shape */ }
-}
-```
-
-- Value semantics, eager execution, NumPy broadcasting rules.
-- Reshape, transpose and slice copy. Shared-storage views can come later if speed needs them.
-- Elements are `Float`, `Double` (used by gradient checks), `Int32` and `Bool`. `Float16` comes
-  with the Metal backend. Arithmetic is defined for floating elements only.
-- `@Model` and the optimizers cover `Float` parameters only.
-- Shape mistakes stop the program with a message naming both shapes.
-- `AdditiveArithmetic.zero` cannot know a shape, so it is a rank-0 zero that broadcasts.
-  Derivative rules therefore reduce each gradient back to its input's shape.
-
-## Operations
-
-| Group | First version |
-|---|---|
-| Create | `zeros`, `ones`, `full`, `arange`, `randomUniform`, `randomNormal` (own seeded generator) |
-| Shape | `reshaped`, `transposed`, `expanded`, `concatenated`, `slice`, element subscript (row selection for `Embedding` comes in milestone 2) |
-| Elementwise | `+ - * /`, `exp`, `log`, `sqrt`, `pow`, `tanh`, `relu`, `sigmoid` |
-| Reduce | `sum`, `mean`, `max`, `argmax` |
-| Linear algebra | `matmul` |
-| Neural | `softmax`, `logSoftmax` (later: `conv2d`, pooling) |
-
-Each differentiable primitive is a forward kernel plus one derivative rule:
-
-```swift
-@derivative(of: matmul)
-func vjpMatmul<E: FloatingElement>(_ a: Tensor<E>, _ b: Tensor<E>)
-    -> (value: Tensor<E>, pullback: (Tensor<E>) -> (Tensor<E>, Tensor<E>)) {
-    (matmul(a, b), { v in (matmul(v, b.transposed()), matmul(a.transposed(), v)) })
-}
-```
-
-Only reverse mode is in scope. Every rule is checked against finite differences.
-
-## Layers and models
-
-```swift
-public protocol Layer: Differentiable {
-    associatedtype Input: Differentiable
-    associatedtype Output: Differentiable
-    @differentiable(reverse)
-    func callAsFunction(_ input: Input, mode: Mode) -> Output   // .training or .inference
-}
-
-@Model
-struct MLP: Layer {
-    var hidden: Dense = Dense(inputs: 784, outputs: 128, activation: relu)
-    var output: Dense = Dense(inputs: 128, outputs: 10)
-}
-```
-
-First layers: `Dense`, `Embedding`, `Dropout`, `LayerNorm`, `Sequential`.
-Mode is passed explicitly; there is no global training flag.
-`@Model` needs an explicit type on every differentiable `var`, because a macro cannot infer it.
-
-## Updating parameters
-
-Official Swift has no `KeyPathIterable`, so optimizers cannot discover weights by themselves.
-Our `@Model` macro generates the `TangentVector`, `move(by:)` and this conformance:
-
-```swift
-public protocol ParameterVector: AdditiveArithmetic, Differentiable {
-    mutating func combine(_ other: Self, _ body: (inout Tensor<Float>, Tensor<Float>) -> Void)
-}
-```
-
-Arrays of layers need their own conformance. The macro uses `swift-syntax`, the Swift
-project's package, at build time.
-
-## Losses and optimizers
-
-```swift
-let (loss, gradient) = valueWithGradient(at: model) { model in
-    softmaxCrossEntropy(logits: model(x, mode: .training), labels: y)
-}
-optimizer.update(&model, with: gradient)
-```
-
-- Losses: `meanSquaredError`, `softmaxCrossEntropy`, `binaryCrossEntropy`.
-- Optimizers: `SGD` (momentum), `Adam`, `AdamW`. State is created from the first gradient's
-  structure, because the zero of an array of layers is empty.
-
-## Data
-
-`Dataset` (count and subscript) and `DataLoader` (seeded shuffle, batching). Plain Swift.
+- No scalar type of our own: Swift already differentiates `Float` and `Double`.
+- Value semantics and eager execution. Reshape, transpose and slice copy for now.
+- Reverse mode only. Every derivative rule is checked against finite differences.
+- `Mode` is passed to layers explicitly; there is no global training flag.
+- Official Swift has no `KeyPathIterable`, so `@Model` generates the parameter traversal.
+  It uses `swift-syntax`, the Swift project's package, at build time.
 
 ## Milestones
 

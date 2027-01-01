@@ -7,6 +7,7 @@ extension Tensor where Element: FloatingElement {
     return (kept, dropped)
   }
 
+  @differentiable(reverse)
   public func sum(axes: [Int]? = nil, keepDimensions: Bool = false) -> Tensor {
     let shapes = reducedShapes(axes)
     let total = summed(to: shapes.kept)
@@ -26,6 +27,7 @@ extension Tensor where Element: FloatingElement {
   }
 
   /// The single element of a tensor that holds exactly one.
+  @differentiable(reverse)
   public func item() -> Element {
     precondition(count == 1, "item() needs one element, shape is \(shape)")
     return values[0]
@@ -37,6 +39,7 @@ extension Tensor where Element: FloatingElement {
   }
 
   /// The largest value along `axis`.
+  @differentiable(reverse)
   public func max(axis: Int) -> Tensor {
     let axis = normalized(axis: axis)
     let (outer, size, inner) = blocks(axis)

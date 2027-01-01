@@ -1,0 +1,20 @@
+#!/bin/sh
+# Downloads MNIST outside the repository and verifies it.
+set -eu
+DIR="${NABLA_MNIST:-$HOME/Library/Caches/Nabla/mnist}"
+mkdir -p "$DIR"
+cd "$DIR"
+while read -r sum name; do
+  if [ ! -f "$name" ]; then
+    curl -fL --retry 5 --speed-limit 10000 --speed-time 30 -o "$name.gz" \
+      "https://ossci-datasets.s3.amazonaws.com/mnist/$name.gz"
+    [ "$(md5 -q "$name.gz")" = "$sum" ] || { echo "checksum mismatch: $name.gz" >&2; exit 1; }
+    gunzip -f "$name.gz"
+  fi
+done <<'LIST'
+f68b3c2dcbeaaa9fbdd348bbdeb94873 train-images-idx3-ubyte
+d53e105ee54ea40749a09fcbcd1e9432 train-labels-idx1-ubyte
+9fb629c4189551a2d022fa330f9573f3 t10k-images-idx3-ubyte
+ec29112dd5afa0611ce80d1b7f02629c t10k-labels-idx1-ubyte
+LIST
+echo "MNIST is in $DIR"

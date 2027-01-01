@@ -1,8 +1,8 @@
 @_exported import _Differentiation
 
 /// Makes a struct of layers or weights differentiable and updatable by optimizers.
-@attached(member, names: named(TangentVector), named(move))
-@attached(extension, conformances: Differentiable)
+@attached(member, names: named(TangentVector), named(move), named(parameterValues))
+@attached(extension, conformances: Differentiable, ParameterContainer)
 public macro Model() = #externalMacro(module: "NablaMacros", type: "ModelMacro")
 
 /// A gradient-like structure whose tensors can be visited pairwise.
@@ -10,8 +10,48 @@ public protocol ParameterVector: AdditiveArithmetic, Differentiable {
   mutating func combine(_ other: Self, _ body: (inout Tensor<Float>, Tensor<Float>) -> Void)
 }
 
+extension ParameterVector {
+  /// Every tensor multiplied by `factor`.
+  public func scaled(by factor: Float) -> Self {
+    var result = self
+    result.combine(self) { value, _ in value = value * factor }
+    return result
+  }
+}
+
+/// Something that holds trainable parameters.
+public protocol ParameterContainer: Differentiable where TangentVector: ParameterVector {
+  /// The current parameters, laid out like a gradient. Used for weight decay and saving.
+  var parameterValues: TangentVector { get }
+}
+
 extension Tensor: ParameterVector where Element == Float {
   public mutating func combine(_ other: Tensor, _ body: (inout Tensor, Tensor) -> Void) {
     body(&self, other)
+  }
+}
+
+extension Tensor: ParameterContainer where Element == Float {
+  public var parameterValues: Tensor { self }
+}
+
+// The tangent of an array of layers. Its `zero` is the empty array.
+extension Array.DifferentiableView: ParameterVector where Element: ParameterVector {
+  public mutating func combine(
+    _ other: Self, _ body: (inout Tensor<Float>, Tensor<Float>) -> Void
+  ) {
+    if base.isEmpty { base = Array(repeating: .zero, count: other.base.count) }
+    precondition(
+      other.base.isEmpty || other.base.count == base.count,
+      "gradients for \(base.count) and \(other.base.count) layers do not match")
+    for index in base.indices {
+      base[index].combine(other.base.isEmpty ? .zero : other.base[index], body)
+    }
+  }
+}
+
+extension Array: ParameterContainer where Element: ParameterContainer {
+  public var parameterValues: TangentVector {
+    TangentVector(map(\.parameterValues))
   }
 }

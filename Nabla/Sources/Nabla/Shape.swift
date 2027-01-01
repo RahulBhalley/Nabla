@@ -1,8 +1,10 @@
 extension Tensor where Element: FloatingElement {
   /// The same elements in a new shape.
+  @differentiable(reverse)
   public func reshaped(to newShape: [Int]) -> Tensor { Tensor(shape: newShape, values: values) }
 
   /// Reorders the axes. Without an argument, reverses them.
+  @differentiable(reverse)
   public func transposed(_ permutation: [Int]? = nil) -> Tensor {
     let order = permutation ?? Array((0..<rank).reversed())
     precondition(order.sorted() == Array(0..<rank), "\(order) is not a permutation of rank \(rank)")
@@ -32,12 +34,14 @@ extension Tensor where Element: FloatingElement {
   }
 
   /// The elements whose index along `axis` lies in `range`.
+  @differentiable(reverse)
   public func slice(_ range: Range<Int>, axis: Int = 0) -> Tensor {
     let (newShape, offsets) = sliceOffsets(range, axis: axis)
     return Tensor(shape: newShape, values: offsets.map { values[$0] })
   }
 
   /// Joins `self` and `other` along `axis`.
+  @differentiable(reverse)
   public func concatenated(with other: Tensor, axis: Int = 0) -> Tensor {
     let axis = normalized(axis: axis)
     var expected = shape

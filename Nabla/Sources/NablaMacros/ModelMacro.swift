@@ -95,7 +95,11 @@ public struct ModelMacro: MemberMacro, ExtensionMacro {
         \(raw: each { "self.\($0).move(by: offset.\($0))" })
       }
       """
-    return [tangent, move]
+    let values = properties.map { "\($0.name): \($0.name).parameterValues" }.joined(separator: ", ")
+    let parameterValues: DeclSyntax = """
+      \(raw: access)var parameterValues: TangentVector { TangentVector(\(raw: values)) }
+      """
+    return [tangent, move, parameterValues]
   }
 
   public static func expansion(
@@ -106,7 +110,8 @@ public struct ModelMacro: MemberMacro, ExtensionMacro {
     in context: some MacroExpansionContext
   ) throws -> [ExtensionDeclSyntax] {
     if protocols.isEmpty { return [] }
-    return [try ExtensionDeclSyntax("extension \(type.trimmed): Differentiable {}")]
+    let names = protocols.map(\.trimmedDescription).joined(separator: ", ")
+    return [try ExtensionDeclSyntax("extension \(type.trimmed): \(raw: names) {}")]
   }
 }
 

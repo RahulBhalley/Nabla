@@ -33,11 +33,17 @@
 |**[Ubuntu 18.04](https://github.com/apple/swift-community-hosted-continuous-integration/blob/master/nodes/x86_64_ubuntu_18_04_tensorflow.json)** | x86_64 |[![Build Status](https://ci-external.swift.org/job/oss-swift-RA-linux-ubuntu-18.04-tensorflow/lastCompletedBuild/badge/icon)](https://ci-external.swift.org/job/oss-swift-RA-linux-ubuntu-18.04-tensorflow)|
 |**[macOS 10.13](https://github.com/apple/swift-community-hosted-continuous-integration/blob/master/nodes/x86_64_macos_high_sierra_tensorflow.json)** | x86_64 |[![Build Status](https://ci-external.swift.org/job/oss-swift-RA-macOS-tensorflow/lastCompletedBuild/badge/icon)](https://ci-external.swift.org/job/oss-swift-RA-macOS-tensorflow)|
 
-<!-- SWIFT_ENABLE_TENSORFLOW -->
-Swift for TensorFlow is a new programming language for TensorFlow. It is a copy of the compiler for the [Swift Programming Language](https://swift.org) that adds first-class compiler and language support for machine learning.
+## Nabla
 
-This repository covers the compiler and standard libraries. Please visit the [documentation repository](https://github.com/tensorflow/swift) for more information about the project, including a project overview, technical details, and guidelines for contributing. To use Swift for TensorFlow out of the box, follow the [installation instructions](https://github.com/tensorflow/swift/blob/master/Installation.md). To build from source, follow the instructions below.
-<!-- SWIFT_ENABLE_TENSORFLOW END -->
+This fork's own work is [Nabla](Nabla/), a deep learning library written from the ground up
+in Swift on top of the language's built-in differentiation. It uses the official Swift 6.4.4
+toolchain, not the compiler sources in this repository.
+
+- [API reference](Nabla/API.md)
+- [Design and roadmap](Nabla/DESIGN.md)
+- [Progress log and training results](Nabla/PROGRESS.md)
+
+The rest of this README is the Swift compiler's own, from when this fork was made.
 
 ## Welcome to Swift
 

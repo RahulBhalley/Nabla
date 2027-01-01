@@ -244,8 +244,6 @@ documentation, please create a thread on the Swift forums under the
   Provides an outline for modularizing the build system for the Swift toolchain.
 - [CppInteroperabilityManifesto.md](/docs/CppInteroperabilityManifesto.md):
   Describes the motivation and design for first-class Swift-C++ interoperability.
-- [DifferentiableProgramming.md](/docs/DifferentiableProgramming.md):
-  Outlines a vision and design for first-class differentiable programming in Swift.
 - [GenericsManifesto.md](/docs/GenericsManifesto.md):
   Communicates a vision for making the generics system in Swift more powerful.
 - [OwnershipManifesto.md](/docs/OwnershipManifesto.md):

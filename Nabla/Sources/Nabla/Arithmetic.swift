@@ -2,7 +2,9 @@ extension Tensor: AdditiveArithmetic where Element: FloatingElement {
   /// Rank 0, so that it combines with a tensor of any shape.
   public static var zero: Tensor { Tensor(0) }
 
+  @differentiable(reverse)
   public static func + (lhs: Tensor, rhs: Tensor) -> Tensor { zipped(lhs, rhs, +) }
+  @differentiable(reverse)
   public static func - (lhs: Tensor, rhs: Tensor) -> Tensor { zipped(lhs, rhs, -) }
 }
 
@@ -18,10 +20,15 @@ extension Tensor: Differentiable where Element: FloatingElement {
 
 extension Tensor where Element: FloatingElement {
   /// Elementwise product with broadcasting. `matmul` is the matrix product.
+  @differentiable(reverse)
   public static func * (lhs: Tensor, rhs: Tensor) -> Tensor { zipped(lhs, rhs, *) }
+  @differentiable(reverse)
   public static func / (lhs: Tensor, rhs: Tensor) -> Tensor { zipped(lhs, rhs, /) }
+  @differentiable(reverse)
   public static func * (lhs: Tensor, rhs: Element) -> Tensor { lhs.map { $0 * rhs } }
+  @differentiable(reverse)
   public static func / (lhs: Tensor, rhs: Element) -> Tensor { lhs.map { $0 / rhs } }
+  @differentiable(reverse)
   public static prefix func - (x: Tensor) -> Tensor { x.map { -$0 } }
 
   @derivative(of: +)

@@ -1,10 +1,17 @@
 extension Tensor where Element: FloatingElement {
+  @differentiable(reverse)
   public func exp() -> Tensor { map(Element.exponential) }
+  @differentiable(reverse)
   public func log() -> Tensor { map(Element.logarithm) }
+  @differentiable(reverse)
   public func sqrt() -> Tensor { map { $0.squareRoot() } }
+  @differentiable(reverse)
   public func tanh() -> Tensor { map(Element.hyperbolicTangent) }
+  @differentiable(reverse)
   public func relu() -> Tensor { map { $0 > 0 ? $0 : 0 } }
+  @differentiable(reverse)
   public func sigmoid() -> Tensor { map { 1 / (1 + Element.exponential(-$0)) } }
+  @differentiable(reverse, wrt: self)
   public func pow(_ exponent: Element) -> Tensor { map { Element.power($0, exponent) } }
 
   /// Shared shape of every elementwise derivative: tangent times the local slope.

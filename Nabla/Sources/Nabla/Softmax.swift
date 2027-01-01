@@ -1,5 +1,6 @@
 extension Tensor where Element: FloatingElement {
   /// log(softmax(x)) along `axis`, computed without overflow.
+  @differentiable(reverse)
   public func logSoftmax(axis: Int = -1) -> Tensor {
     let axis = normalized(axis: axis)
     var kept = shape
@@ -9,6 +10,7 @@ extension Tensor where Element: FloatingElement {
     return shifted - total.log()
   }
 
+  @differentiable(reverse)
   public func softmax(axis: Int = -1) -> Tensor { logSoftmax(axis: axis).exp() }
 
   @derivative(of: logSoftmax)
