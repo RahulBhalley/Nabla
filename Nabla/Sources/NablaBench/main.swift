@@ -17,6 +17,14 @@ for (rows, inner, columns) in [(8, 8, 8), (128, 128, 128), (128, 784, 128), (512
   let billions = Double(2 * rows * inner * columns) / seconds / 1e9
   print("\(rows)x\(inner)x\(columns): \((seconds * 1e6).rounded() / 1000) ms, \((billions * 10).rounded() / 10) GFLOPS")
 }
+for size in [512, 1024] {
+  let a = Tensor<Float16>.randomUniform([size, size], using: &generator)
+  let b = Tensor<Float16>.randomUniform([size, size], using: &generator)
+  var best = Duration.seconds(1000)
+  for _ in 0..<3 { best = min(best, clock.measure { sink += Float(matmul(a, b).values[0]) }) }
+  let milliseconds = Double(best.components.attoseconds) / 1e15 + Double(best.components.seconds) * 1e3
+  print("Float16 \(size)x\(size)x\(size): \((milliseconds * 1000).rounded() / 1000) ms")
+}
 precondition(sink.isFinite)
 
 // Elementwise operations, called from outside the library as a user would.

@@ -189,3 +189,29 @@ epoch 3: loss 0.06862411, test accuracy 97.91%, training took 19.186840584 secon
 ```
 
 `NablaMNIST` (97.35%) and `NablaDemo` on the GPU still behave as before.
+
+## 2027-01-01: precision, saved optimizer state, dropout, GPU shapes
+
+- `SGD` and `Adam` save and restore their state. Saving weights and state at step 5 and
+  resuming in a fresh model gives exactly the same weights at step 10.
+- `SelfAttention` and `TransformerBlock` take a `dropout` rate.
+- Slicing, joining, row selection and their gradients have GPU kernels.
+- `Tensor<Float16>` on CPU and GPU, with a differentiable `cast`. Layers stay `Float`.
+- 73 tests pass in debug and release with the device set to `automatic`, `gpu` and `cpu`.
+  Breaking each of four new kernels on purpose made tests fail.
+
+`NablaBench`, release:
+
+| | cpu | gpu |
+|---|---|---|
+| `Float16` matmul 512 | 1.9 ms | 1.2 ms |
+| `Float16` matmul 1024 | 13.1 ms | 5.5 ms |
+| `Float` matmul 1024 | 11.0 ms | 4.9 ms |
+| Training step 128, 128 | 7.2 to 7.7 ms | 2.3 ms |
+| Training step 2048, 512 | 100 to 110 ms | 22 ms |
+| Training step 4096, 1024 | 412 to 507 ms | 80 ms |
+
+`Float16` is not faster than `Float` here. The machine was heavily loaded during part of this
+run; the previous commit, rerun next to it, timed the same on the CPU. MNIST (97.35%),
+`NablaCNN` (97.9%) and the first 500 transformer steps (held-out loss 2.2318716) gave the same
+results as before.

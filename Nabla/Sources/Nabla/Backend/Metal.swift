@@ -12,13 +12,15 @@ private let shaderSource = """
 
   // Loads the 8x8 piece of `source` that starts at (row, column), with zeros outside it.
   static simdgroup_float8x8 load_piece(
-      device const float* source, uint rows, uint columns, uint row, uint column,
+      device const element* source, uint rows, uint columns, uint row, uint column,
       threadgroup float* staging, uint thread_index) {
     simdgroup_float8x8 piece;
+  #if !HALF
     if (row + 8 <= rows && column + 8 <= columns) {
       simdgroup_load(piece, source + row * columns + column, columns);
       return piece;
     }
+  #endif
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for (uint i = thread_index; i < 64; i += 32) {
       const uint y = row + i / 8;
@@ -31,9 +33,9 @@ private let shaderSource = """
   }
 
   kernel void matrix_product(
-      device const float* a [[buffer(0)]],
-      device const float* b [[buffer(1)]],
-      device float* c [[buffer(2)]],
+      device const element* a [[buffer(0)]],
+      device const element* b [[buffer(1)]],
+      device element* c [[buffer(2)]],
       constant Shape& shape [[buffer(3)]],
       uint2 group [[threadgroup_position_in_grid]],
       uint thread_index [[thread_index_in_threadgroup]]) {
@@ -63,10 +65,12 @@ private let shaderSource = """
       for (uint x = 0; x < 2; x++) {
         const uint row = first_row + 8 * y;
         const uint column = first_column + 8 * x;
+  #if !HALF
         if (row + 8 <= shape.rows && column + 8 <= shape.columns) {
           simdgroup_store(sum[y][x], c + row * shape.columns + column, shape.columns);
           continue;
         }
+  #endif
         threadgroup_barrier(mem_flags::mem_threadgroup);
         simdgroup_store(sum[y][x], staging);
         threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -86,7 +90,7 @@ private let elementwiseSource = """
   using namespace metal;
 
   kernel void unary(
-      device const float* x [[buffer(0)]], device float* out [[buffer(1)]],
+      device const element* x [[buffer(0)]], device element* out [[buffer(1)]],
       constant uint* p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
     const float v = x[i];
     const float s = as_type<float>(p[1]);
@@ -113,8 +117,8 @@ private let elementwiseSource = """
   }
 
   kernel void binary(
-      device const float* a [[buffer(0)]], device const float* b [[buffer(1)]],
-      device float* out [[buffer(2)]], constant uint* p [[buffer(3)]],
+      device const element* a [[buffer(0)]], device const element* b [[buffer(1)]],
+      device element* out [[buffer(2)]], constant uint* p [[buffer(3)]],
       uint i [[thread_position_in_grid]]) {
     const float x = a[i * p[1]];
     const float y = b[i * p[2]];
@@ -129,12 +133,12 @@ private let elementwiseSource = """
     out[i] = r;
   }
 
-  // p: rank, 8 sizes, 8 strides.
+  // p: rank, 8 sizes, 8 strides, first element.
   kernel void strided(
-      device const float* x [[buffer(0)]], device float* out [[buffer(1)]],
+      device const element* x [[buffer(0)]], device element* out [[buffer(1)]],
       constant uint* p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
     uint rest = i;
-    uint offset = 0;
+    uint offset = p[17];
     for (int axis = int(p[0]) - 1; axis >= 0; axis--) {
       offset += (rest % p[1 + axis]) * p[9 + axis];
       rest /= p[1 + axis];
@@ -142,9 +146,57 @@ private let elementwiseSource = """
     out[i] = x[offset];
   }
 
+  // Converts to the other element type.
+  kernel void convert(
+      device const element* x [[buffer(0)]], device other* out [[buffer(1)]],
+      constant uint* p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    out[i] = other(x[i]);
+  }
+
+  // Joins [outer, p0] and [outer, p1] along the second axis.
+  kernel void join(
+      device const element* a [[buffer(0)]], device const element* b [[buffer(1)]],
+      device element* out [[buffer(2)]], constant uint* p [[buffer(3)]],
+      uint i [[thread_position_in_grid]]) {
+    const uint block = p[0] + p[1];
+    const uint outer = i / block, k = i % block;
+    out[i] = k < p[0] ? a[outer * p[0] + k] : b[outer * p[1] + k - p[0]];
+  }
+
+  // The reverse of a slice. p: inner, full size, first, count. Zero outside the slice.
+  kernel void place(
+      device const element* x [[buffer(0)]], device element* out [[buffer(1)]],
+      constant uint* p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    const uint column = i % p[0];
+    const uint k = (i / p[0]) % p[1];
+    const uint outer = i / (p[0] * p[1]);
+    const bool inside = k >= p[2] && k < p[2] + p[3];
+    out[i] = inside ? x[(outer * p[3] + k - p[2]) * p[0] + column] : element(0);
+  }
+
+  // Row selection. p: row width.
+  kernel void take(
+      device const element* x [[buffer(0)]], device const uint* rows [[buffer(1)]],
+      device element* out [[buffer(2)]], constant uint* p [[buffer(3)]],
+      uint i [[thread_position_in_grid]]) {
+    out[i] = x[rows[i / p[0]] * p[0] + i % p[0]];
+  }
+
+  // The reverse of row selection: each row adds up the places it was copied to, listed in
+  // positions[starts[row] ..< starts[row + 1]], so no atomics are needed.
+  kernel void untake(
+      device const element* x [[buffer(0)]], device const uint* starts [[buffer(1)]],
+      device const uint* positions [[buffer(2)]], device element* out [[buffer(3)]],
+      constant uint* p [[buffer(4)]], uint i [[thread_position_in_grid]]) {
+    const uint row = i / p[0], column = i % p[0];
+    float sum = 0.0f;
+    for (uint j = starts[row]; j < starts[row + 1]; j++) sum += x[positions[j] * p[0] + column];
+    out[i] = sum;
+  }
+
   // p: size, inner, chunk, chunks, largest. Input [outer, size, inner].
   kernel void reduce(
-      device const float* x [[buffer(0)]], device float* out [[buffer(1)]],
+      device const element* x [[buffer(0)]], device element* out [[buffer(1)]],
       constant uint* p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
     const uint size = p[0], inner = p[1], chunk = p[2], chunks = p[3];
     const uint column = i % inner;
@@ -167,7 +219,7 @@ private let elementwiseSource = """
 
   // Window p: batch, h, w, channels, height, width, stride, padding, rows, columns.
   kernel void patches(
-      device const float* x [[buffer(0)]], device float* out [[buffer(1)]],
+      device const element* x [[buffer(0)]], device element* out [[buffer(1)]],
       constant uint* p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
     uint rest = i;
     const uint c = rest % p[3]; rest /= p[3];
@@ -184,7 +236,7 @@ private let elementwiseSource = """
 
   // Each input element gathers from the windows that contain it, so no atomics are needed.
   kernel void unpatches(
-      device const float* x [[buffer(0)]], device float* out [[buffer(1)]],
+      device const element* x [[buffer(0)]], device element* out [[buffer(1)]],
       constant uint* p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
     uint rest = i;
     const uint c = rest % p[3]; rest /= p[3];
@@ -208,7 +260,7 @@ private let elementwiseSource = """
   """
 
 enum MetalKernel: String, CaseIterable {
-  case unary, binary, strided, reduce, patches, unpatches
+  case unary, binary, strided, reduce, patches, unpatches, convert, join, place, take, untake
 }
 
 /// One serial queue of GPU work. Dispatches are collected into a command buffer and run in
@@ -223,8 +275,9 @@ final class MetalBackend: @unchecked Sendable {
 
   private let device: MTLDevice
   private let queue: MTLCommandQueue
-  private var pipelines: [MetalKernel: MTLComputePipelineState] = [:]
-  private let matrixPipeline: MTLComputePipelineState
+  // Indexed by whether the elements are Float16.
+  private var pipelines: [Bool: [MetalKernel: MTLComputePipelineState]] = [:]
+  private var matrixPipelines: [Bool: MTLComputePipelineState] = [:]
 
   // Guarded by `lock`.
   private let lock = NSLock()
@@ -243,17 +296,24 @@ final class MetalBackend: @unchecked Sendable {
       func pipeline(_ library: MTLLibrary, _ name: String) throws -> MTLComputePipelineState {
         try device.makeComputePipelineState(function: library.makeFunction(name: name)!)
       }
-      let matrix = try device.makeLibrary(source: shaderSource, options: options)
-      matrixPipeline = try pipeline(matrix, "matrix_product")
-      let elementwise = try device.makeLibrary(source: elementwiseSource, options: options)
-      for kernel in MetalKernel.allCases {
-        pipelines[kernel] = try pipeline(elementwise, kernel.rawValue)
+      for half in [false, true] {
+        let types =
+          half
+          ? "#define HALF 1\ntypedef half element;\ntypedef float other;\n"
+          : "#define HALF 0\ntypedef float element;\ntypedef half other;\n"
+        let matrix = try device.makeLibrary(source: types + shaderSource, options: options)
+        matrixPipelines[half] = try pipeline(matrix, "matrix_product")
+        let elementwise = try device.makeLibrary(source: types + elementwiseSource, options: options)
+        pipelines[half] = try Dictionary(
+          uniqueKeysWithValues: MetalKernel.allCases.map {
+            ($0, try pipeline(elementwise, $0.rawValue))
+          })
       }
     } catch {
       preconditionFailure("our Metal shaders failed to compile: \(error)")
     }
     // The matrix kernel assumes 32 wide SIMD groups, which Apple GPUs have.
-    guard matrixPipeline.threadExecutionWidth == 32 else { return nil }
+    guard matrixPipelines.values.allSatisfy({ $0.threadExecutionWidth == 32 }) else { return nil }
     self.device = device
     self.queue = queue
   }
@@ -269,9 +329,9 @@ final class MetalBackend: @unchecked Sendable {
   /// Queues one kernel. Inputs take the first buffer slots, then the output, then parameters.
   func run<Element>(
     _ kernel: MetalKernel, inputs: [MTLBuffer], outputBytes: Int, parameters: [UInt32],
-    threads: Int
+    threads: Int, half: Bool
   ) -> Storage<Element>.Resident {
-    let pipeline = pipelines[kernel]!
+    let pipeline = pipelines[half]![kernel]!
     return encode(outputBytes: outputBytes) { encoder, output in
       encoder.setComputePipelineState(pipeline)
       for (index, input) in inputs.enumerated() { encoder.setBuffer(input, offset: 0, index: index) }
@@ -289,16 +349,17 @@ final class MetalBackend: @unchecked Sendable {
   func matrixProduct<Element>(
     _ a: MTLBuffer, _ b: MTLBuffer, batches: Int, rows: Int, inner: Int, columns: Int
   ) -> Storage<Element>.Resident {
-    encode(outputBytes: batches * rows * columns * 4) { encoder, output in
-      encoder.setComputePipelineState(matrixPipeline)
+    let stride = MemoryLayout<Element>.stride
+    return encode(outputBytes: batches * rows * columns * stride) { encoder, output in
+      encoder.setComputePipelineState(matrixPipelines[stride == 2]!)
       var shape = (UInt32(rows), UInt32(inner), UInt32(columns))
       encoder.setBytes(&shape, length: 12, index: 3)
       let grid = MTLSize(width: (columns + 15) / 16, height: (rows + 15) / 16, depth: 1)
       let group = MTLSize(width: 32, height: 1, depth: 1)
       for batch in 0..<batches {
-        encoder.setBuffer(a, offset: batch * rows * inner * 4, index: 0)
-        encoder.setBuffer(b, offset: batch * inner * columns * 4, index: 1)
-        encoder.setBuffer(output, offset: batch * rows * columns * 4, index: 2)
+        encoder.setBuffer(a, offset: batch * rows * inner * stride, index: 0)
+        encoder.setBuffer(b, offset: batch * inner * columns * stride, index: 1)
+        encoder.setBuffer(output, offset: batch * rows * columns * stride, index: 2)
         encoder.dispatchThreadgroups(grid, threadsPerThreadgroup: group)
       }
     }

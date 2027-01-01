@@ -22,7 +22,9 @@ extension Tensor where Element: FloatingElement {
     return transposed(order)
   }
 
-  private func sliceOffsets(_ range: Range<Int>, axis: Int) -> (shape: [Int], offsets: [Int]) {
+  private func sliceLayout(_ range: Range<Int>, axis: Int) -> (
+    axis: Int, shape: [Int], strides: [Int], start: Int
+  ) {
     let axis = normalized(axis: axis)
     precondition(
       range.lowerBound >= 0 && range.upperBound <= shape[axis],
@@ -30,15 +32,16 @@ extension Tensor where Element: FloatingElement {
     let strides = rowMajorStrides(shape)
     var newShape = shape
     newShape[axis] = range.count
-    let start = range.lowerBound * strides[axis]
-    return (newShape, sourceOffsets(shape: newShape, strides: strides, start: start))
+    return (axis, newShape, strides, range.lowerBound * strides[axis])
   }
 
   /// The elements whose index along `axis` lies in `range`.
   @differentiable(reverse)
   public func slice(_ range: Range<Int>, axis: Int = 0) -> Tensor {
-    let (newShape, offsets) = sliceOffsets(range, axis: axis)
-    return Tensor(shape: newShape, values: Element.gather(values, at: offsets))
+    let layout = sliceLayout(range, axis: axis)
+    if let result = gpuStrided(layout.shape, layout.strides, start: layout.start) { return result }
+    let offsets = sourceOffsets(shape: layout.shape, strides: layout.strides, start: layout.start)
+    return Tensor(shape: layout.shape, values: Element.gather(values, at: offsets))
   }
 
   /// Joins `self` and `other` along `axis`.
@@ -51,14 +54,20 @@ extension Tensor where Element: FloatingElement {
     let outer = elementCount(Array(shape[..<axis]))
     let leftBlock = elementCount(Array(shape[axis...]))
     let rightBlock = elementCount(Array(other.shape[axis...]))
+    var newShape = shape
+    newShape[axis] += other.shape[axis]
+    if let result = Tensor.gpuJoined(
+      self, other, leftBlock: leftBlock, rightBlock: rightBlock, shape: newShape)
+    {
+      return result
+    }
+    let (left, right) = (values, other.values)
     var result = [Element]()
     result.reserveCapacity(count + other.count)
     for i in 0..<outer {
-      result += values[i * leftBlock..<(i + 1) * leftBlock]
-      result += other.values[i * rightBlock..<(i + 1) * rightBlock]
+      result += left[i * leftBlock..<(i + 1) * leftBlock]
+      result += right[i * rightBlock..<(i + 1) * rightBlock]
     }
-    var newShape = shape
-    newShape[axis] += other.shape[axis]
     return Tensor(shape: newShape, values: result)
   }
 
@@ -83,12 +92,15 @@ extension Tensor where Element: FloatingElement {
   @derivative(of: slice)
   @usableFromInline
   func vjpSlice(_ range: Range<Int>, axis: Int) -> (value: Tensor, pullback: (Tensor) -> Tensor) {
-    let (newShape, offsets) = sliceOffsets(range, axis: axis)
+    let layout = sliceLayout(range, axis: axis)
     let old = shape
-    let value = Tensor(shape: newShape, values: Element.gather(values, at: offsets))
-    return (value, { v in
-      let placed = Element.scatterAdd(
-        v.expanded(to: newShape).values, at: offsets, count: elementCount(old))
+    return (slice(range, axis: axis), { v in
+      let v = v.expanded(to: layout.shape)
+      if let result = v.gpuPlaced(into: old, first: range.lowerBound, axis: layout.axis) {
+        return result
+      }
+      let offsets = sourceOffsets(shape: layout.shape, strides: layout.strides, start: layout.start)
+      let placed = Element.scatterAdd(v.values, at: offsets, count: elementCount(old))
       return Tensor(shape: old, values: placed)
     })
   }

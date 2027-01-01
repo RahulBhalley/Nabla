@@ -4,15 +4,19 @@ extension Tensor where Element: FloatingElement {
   public func rows(_ indices: [Int32]) -> Tensor {
     precondition(rank >= 1, "rows() needs at least one axis")
     let width = elementCount(Array(shape.dropFirst()))
+    for row in indices {
+      precondition(row >= 0 && row < shape[0], "row \(row) is outside shape \(shape)")
+    }
+    let newShape = [indices.count] + shape.dropFirst()
+    if let result = gpuTaken(indices, width: width, shape: newShape) { return result }
     let values = self.values
     var result = [Element]()
     result.reserveCapacity(indices.count * width)
     for index in indices {
       let row = Int(index)
-      precondition(row >= 0 && row < shape[0], "row \(row) is outside shape \(shape)")
       result += values[row * width..<(row + 1) * width]
     }
-    return Tensor(shape: [indices.count] + shape.dropFirst(), values: result)
+    return Tensor(shape: newShape, values: result)
   }
 
   @derivative(of: rows)
@@ -24,6 +28,7 @@ extension Tensor where Element: FloatingElement {
     let width = elementCount(Array(source.dropFirst()))
     return (value, { v in
       let v = v.expanded(to: out)
+      if let result = v.gpuUntaken(indices, width: width, full: source) { return result }
       let tangent = v.values
       var result = [Element](repeating: 0, count: elementCount(source))
       for (position, index) in indices.enumerated() {

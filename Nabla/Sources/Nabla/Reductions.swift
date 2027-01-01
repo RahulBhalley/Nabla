@@ -16,14 +16,20 @@ extension Tensor where Element: FloatingElement {
 
   @differentiable(reverse)
   public func mean(axes: [Int]? = nil, keepDimensions: Bool = false) -> Tensor {
-    let size = withoutDerivative(at: averagedCount(axes))
+    let size = averagedCount(axes)
     precondition(size > 0, "mean of no elements")
-    return sum(axes: axes, keepDimensions: keepDimensions) / size
+    let shapes = reducedShapes(axes)
+    // In Float16 both the total and the count can pass 65504, so average in Float.
+    let result =
+      Element.self == Float16.self
+      ? cast(to: Float.self).summed(to: shapes.kept).map(.divide(Float(size))).cast(to: Element.self)
+      : summed(to: shapes.kept).map(.divide(Element(size)))
+    return keepDimensions ? result : result.reshaped(to: shapes.dropped)
   }
 
-  private func averagedCount(_ axes: [Int]?) -> Element {
+  private func averagedCount(_ axes: [Int]?) -> Int {
     let chosen = Set(axes?.map { normalized(axis: $0) } ?? Array(0..<rank))
-    return Element(chosen.reduce(1) { $0 * shape[$1] })
+    return chosen.reduce(1) { $0 * shape[$1] }
   }
 
   /// The single element of a tensor that holds exactly one.
@@ -91,6 +97,25 @@ extension Tensor where Element: FloatingElement {
   func vjpItem() -> (value: Element, pullback: (Element) -> Tensor) {
     let shape = self.shape
     return (item(), { v in Tensor(shape: shape, repeating: v) })
+  }
+
+  @derivative(of: mean)
+  @usableFromInline
+  func vjpMean(axes: [Int]?, keepDimensions: Bool) -> (
+    value: Tensor, pullback: (Tensor) -> Tensor
+  ) {
+    let shapes = reducedShapes(axes)
+    let size = averagedCount(axes)
+    let value = mean(axes: axes, keepDimensions: keepDimensions)
+    let (source, out) = (shape, value.shape)
+    return (value, { v in
+      let v = v.expanded(to: out).reshaped(to: shapes.kept)
+      let share =
+        Element.self == Float16.self
+        ? v.cast(to: Float.self).map(.divide(Float(size))).cast(to: Element.self)
+        : v.map(.divide(Element(size)))
+      return share.expanded(to: source)
+    })
   }
 
   /// Ties share the gradient equally.

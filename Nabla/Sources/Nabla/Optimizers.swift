@@ -2,11 +2,13 @@
 public struct SGD<Model: ParameterContainer> {
   public var learningRate: Float
   public var momentum: Float
-  private var velocity = Model.TangentVector.zero
+  var velocity: Model.TangentVector
 
   public init(for model: Model, learningRate: Float, momentum: Float = 0) {
     self.learningRate = learningRate
     self.momentum = momentum
+    // Zeros shaped like the parameters, so that the state can be saved at any time.
+    velocity = model.parameterValues.scaled(by: 0)
   }
 
   public mutating func update(_ model: inout Model, with gradient: Model.TangentVector) {
@@ -24,9 +26,9 @@ public struct Adam<Model: ParameterContainer> {
   public var beta2: Float
   public var epsilon: Float
   public var weightDecay: Float
-  private var first = Model.TangentVector.zero
-  private var second = Model.TangentVector.zero
-  private var steps = 0
+  var first: Model.TangentVector
+  var second: Model.TangentVector
+  var steps = 0
 
   public init(
     for model: Model, learningRate: Float = 0.001, beta1: Float = 0.9, beta2: Float = 0.999,
@@ -37,6 +39,8 @@ public struct Adam<Model: ParameterContainer> {
     self.beta2 = beta2
     self.epsilon = epsilon
     self.weightDecay = weightDecay
+    first = model.parameterValues.scaled(by: 0)
+    second = first
   }
 
   public mutating func update(_ model: inout Model, with gradient: Model.TangentVector) {

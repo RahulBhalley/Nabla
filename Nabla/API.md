@@ -83,7 +83,7 @@ Wrong shapes stop the program with a message.
 
 ## Devices
 
-`Float` operations can run on the CPU or on the GPU through our own Metal shaders. On the GPU,
+`Float` and `Float16` operations can run on the CPU or on the GPU through our own Metal shaders. On the GPU,
 results stay there and operations are queued; reading `values`, `item()` or a subscript waits
 for them.
 
@@ -91,7 +91,7 @@ for them.
 |---|---|
 | `.automatic` (default) | GPU for very large operations and for data already there |
 | `.cpu` | CPU only |
-| `.gpu` | Every supported `Float` operation on the GPU; `Double` stays on the CPU |
+| `.gpu` | Every supported `Float` and `Float16` operation on the GPU; `Double` stays on the CPU |
 
 **For training, use `.gpu`**: it was fastest at every model size measured.
 
@@ -103,8 +103,23 @@ Compute.$device.withValue(.gpu) {
 
 `NABLA_DEVICE=cpu|gpu|automatic` sets the default for a run. `Compute.isGPUAvailable` says
 whether there is a usable GPU, and `Compute.synchronize()` waits for queued work, for timing.
-Slicing, joining, `rows`, `argmax` and the binary cross entropy value run on the CPU.
+`argmax`, `oneHot` and the binary cross entropy value run on the CPU.
 `scripts/swiftw run NablaBench -c release` times operations and training steps.
+
+## Float16
+
+`Tensor<Float16>` supports the tensor operations and their derivatives. Convert with `cast`,
+which is differentiable:
+
+```swift
+let half = x.cast(to: Float16.self)
+let full = half.cast(to: Float.self)
+```
+
+Arithmetic inside an operation is done in `Float` and rounded once, so long sums do not stall
+and `mean` works beyond 65,504 elements. A `sum` whose true value is above 65,504 is still
+infinite. Layers, losses and optimizers use `Float` only, so `Float16` does not yet give mixed
+precision training.
 
 ## Models
 
@@ -158,8 +173,8 @@ Images are `[batch, height, width, channels]`; sequences are `[batch, tokens, di
 | `x.patches(height:width:stride:padding:)` | Every window: `[batch, rows, columns, height, width, channels]` |
 | `x.maxPool2d(size:stride:)` | Largest value per window and channel; stride defaults to size |
 | `Conv2D(inputs:outputs:size:stride:padding:activation:using:)` | Convolution layer |
-| `SelfAttention(dimensions:heads:causal:using:)` | Multi-head self-attention; `causal` hides later tokens |
-| `TransformerBlock(dimensions:heads:causal:using:)` | Pre-norm attention and a ReLU network, each added to its input |
+| `SelfAttention(dimensions:heads:causal:dropout:using:)` | Multi-head self-attention; `causal` hides later tokens; `dropout` drops attention weights in training |
+| `TransformerBlock(dimensions:heads:causal:dropout:using:)` | Pre-norm attention and a ReLU network, each added to its input; `dropout` applies to both |
 
 ## Data
 
@@ -178,9 +193,22 @@ try model.saveWeights(to: url)
 try model.loadWeights(from: url)  // into a model built the same way
 ```
 
-The file holds parameter shapes and `Float` values in declaration order, not the model's
+To continue training later, save the optimizer too. The file holds its settings, step count and
+moments:
+
+```swift
+try optimizer.saveState(to: optimizerURL)
+var restored = Adam(for: model)  // same kind of optimizer, same model structure
+try restored.loadState(from: optimizerURL)
+```
+
+With both files, training continues exactly, provided the batches also repeat: a `DataLoader`
+with the same seed repeats its order, so skip the epochs already done. The random state of
+dropout layers is not saved.
+
+The weight file holds parameter shapes and `Float` values in declaration order, not the model's
 structure. A file that is damaged or does not match throws `WeightError` and leaves the model
-unchanged. Optimizer state is not saved.
+unchanged.
 
 ## Examples
 
@@ -189,4 +217,4 @@ unchanged. Optimizer state is not saved.
 
 ## Not there yet
 
-GPU kernels for slicing, joining and row selection, `Float16`, saving optimizer state, dropout inside attention.
+`Float16` layers and mixed precision training, saving dropout and data loader positions, GPU `argmax`.

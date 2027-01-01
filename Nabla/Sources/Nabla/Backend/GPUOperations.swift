@@ -1,6 +1,6 @@
 @preconcurrency import Metal
 
-// Decides where each `Float` operation runs, and queues the GPU ones. Every function returns
+// Decides where each `Float` or `Float16` operation runs, and queues the GPU ones. Every function returns
 // nil when the CPU should do the work.
 
 /// `.automatic` thresholds, measured with NablaBench.
@@ -22,7 +22,7 @@ func broadcastStrides(from source: [Int], to target: [Int]) -> [Int]? {
 extension Tensor {
   /// The GPU backend, if an operation of this size on these inputs belongs there.
   static func gpu(work: Int, threshold: Int, inputs: [Tensor], outputs: Int) -> MetalBackend? {
-    guard Element.self == Float.self, outputs > 0, inputs.allSatisfy({ $0.count > 0 }),
+    guard Element.self == Float.self || Element.self == Float16.self, outputs > 0, inputs.allSatisfy({ $0.count > 0 }),
       outputs < Int32.max, inputs.allSatisfy({ $0.count < Int32.max })
     else { return nil }
     switch Compute.device {
@@ -36,15 +36,20 @@ extension Tensor {
     }
   }
 
+  static var isHalf: Bool { MemoryLayout<Element>.stride == 2 }
+
   /// Queues a kernel writing `count` elements into a new tensor.
-  private static func queued(
+  static func queued(
     _ metal: MetalBackend, _ kernel: MetalKernel, shape: [Int], inputs: [Tensor],
-    parameters: [UInt32], threads: Int
+    parameters: [UInt32], threads: Int, indices: [[UInt32]] = []
   ) -> Tensor {
     let count = elementCount(shape)
     let resident: Storage<Element>.Resident = metal.run(
-      kernel, inputs: inputs.map { $0.storage.buffer(on: metal) },
-      outputBytes: count * MemoryLayout<Element>.stride, parameters: parameters, threads: threads)
+      kernel,
+      inputs: inputs.map { $0.storage.buffer(on: metal) }
+        + indices.map { list in list.withUnsafeBytes { metal.makeBuffer(copying: $0) } },
+      outputBytes: count * MemoryLayout<Element>.stride, parameters: parameters, threads: threads,
+      half: isHalf)
     return Tensor(shape: shape, storage: Storage(count: count, resident: resident))
   }
 }
@@ -100,14 +105,14 @@ extension Tensor where Element: FloatingElement {
   }
 
   /// A tensor of `newShape` that reads this one with `strides`: broadcasting and transposing.
-  func gpuStrided(_ newShape: [Int], _ strides: [Int]) -> Tensor? {
+  func gpuStrided(_ newShape: [Int], _ strides: [Int], start: Int = 0) -> Tensor? {
     let total = elementCount(newShape)
     guard newShape.count <= 8,
       let metal = Self.gpu(work: total, threshold: elementThreshold, inputs: [self], outputs: total)
     else { return nil }
     let parameters = [UInt32(newShape.count)] + newShape.map { UInt32($0) }
       + Array(repeating: 0, count: 8 - newShape.count) + strides.map { UInt32($0) }
-      + Array(repeating: 0, count: 8 - strides.count)
+      + Array(repeating: 0, count: 8 - strides.count) + [UInt32(start)]
     return Self.queued(
       metal, .strided, shape: newShape, inputs: [self], parameters: parameters, threads: total)
   }
@@ -171,6 +176,72 @@ extension Tensor where Element: FloatingElement {
       + [window.output[1], window.output[2]]).map { UInt32($0) }
     return Self.queued(
       metal, kernel, shape: newShape, inputs: [self], parameters: parameters, threads: total)
+  }
+
+  /// This tensor converted between `Float` and `Float16`.
+  func gpuConverted<Other: FloatingElement>(to type: Other.Type) -> Tensor<Other>? {
+    guard Other.self == Float.self || Other.self == Float16.self,
+      let metal = Self.gpu(work: count, threshold: elementThreshold, inputs: [self], outputs: count)
+    else { return nil }
+    let resident: Storage<Other>.Resident = metal.run(
+      .convert, inputs: [storage.buffer(on: metal)],
+      outputBytes: count * MemoryLayout<Other>.stride, parameters: [0], threads: count,
+      half: Self.isHalf)
+    return Tensor<Other>(shape: shape, storage: Storage(count: count, resident: resident))
+  }
+
+  static func gpuJoined(
+    _ a: Tensor, _ b: Tensor, leftBlock: Int, rightBlock: Int, shape: [Int]
+  ) -> Tensor? {
+    let total = elementCount(shape)
+    guard let metal = gpu(work: total, threshold: elementThreshold, inputs: [a, b], outputs: total)
+    else { return nil }
+    return queued(
+      metal, .join, shape: shape, inputs: [a, b],
+      parameters: [UInt32(leftBlock), UInt32(rightBlock)], threads: total)
+  }
+
+  /// Puts this slice, starting at `first` along `axis`, into zeros of shape `full`.
+  func gpuPlaced(into full: [Int], first: Int, axis: Int) -> Tensor? {
+    let total = elementCount(full)
+    guard
+      let metal = Self.gpu(work: total, threshold: elementThreshold, inputs: [self], outputs: total)
+    else { return nil }
+    let inner = elementCount(Array(full[(axis + 1)...]))
+    return Self.queued(
+      metal, .place, shape: full, inputs: [self],
+      parameters: [inner, full[axis], first, shape[axis]].map { UInt32($0) }, threads: total)
+  }
+
+  /// Rows of this tensor, in the order of `indices`, which the caller has checked.
+  func gpuTaken(_ indices: [Int32], width: Int, shape newShape: [Int]) -> Tensor? {
+    let total = elementCount(newShape)
+    guard
+      let metal = Self.gpu(work: total, threshold: elementThreshold, inputs: [self], outputs: total)
+    else { return nil }
+    return Self.queued(
+      metal, .take, shape: newShape, inputs: [self], parameters: [UInt32(width)], threads: total,
+      indices: [indices.map { UInt32($0) }])
+  }
+
+  /// Adds row `p` of this tensor into row `indices[p]` of zeros of shape `full`.
+  func gpuUntaken(_ indices: [Int32], width: Int, full: [Int]) -> Tensor? {
+    let total = elementCount(full)
+    guard
+      let metal = Self.gpu(work: total, threshold: elementThreshold, inputs: [self], outputs: total)
+    else { return nil }
+    var starts = [UInt32](repeating: 0, count: full[0] + 1)
+    for index in indices { starts[Int(index) + 1] += 1 }
+    for row in 0..<full[0] { starts[row + 1] += starts[row] }
+    var next = starts
+    var positions = [UInt32](repeating: 0, count: indices.count)
+    for (position, index) in indices.enumerated() {
+      positions[Int(next[Int(index)])] = UInt32(position)
+      next[Int(index)] += 1
+    }
+    return Self.queued(
+      metal, .untake, shape: full, inputs: [self], parameters: [UInt32(width)], threads: total,
+      indices: [starts, positions])
   }
 
   static func gpuMatmul(_ a: Tensor, _ b: Tensor, shape: [Int]) -> Tensor? {

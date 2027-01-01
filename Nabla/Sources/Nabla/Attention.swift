@@ -6,14 +6,21 @@ public struct SelfAttention: Layer {
   @noDerivative public let heads: Int
   /// A causal layer lets each token see only itself and earlier tokens.
   @noDerivative public let causal: Bool
+  /// Drops attention weights while training.
+  @noDerivative public let dropout: Dropout
 
-  public init(dimensions: Int, heads: Int, causal: Bool = false, using generator: inout SeededGenerator) {
+  public init(
+    dimensions: Int, heads: Int, causal: Bool = false, dropout: Float = 0,
+    using generator: inout SeededGenerator
+  ) {
     precondition(
       heads > 0 && dimensions % heads == 0, "\(dimensions) dimensions do not split into \(heads) heads")
     queryKeyValue = Dense(inputs: dimensions, outputs: 3 * dimensions, using: &generator)
     output = Dense(inputs: dimensions, outputs: dimensions, using: &generator)
     self.heads = heads
     self.causal = causal
+    // Draw a seed only when needed, so that models without dropout initialise as before.
+    self.dropout = Dropout(rate: dropout, seed: dropout > 0 ? generator.next() : 0)
   }
 
   @differentiable(reverse)
@@ -34,7 +41,7 @@ public struct SelfAttention: Layer {
     let scale = Float(perHead).squareRoot()
     var scores = matmul(query, key.transposed([0, 1, 3, 2])) / scale
     if causal { scores = scores + withoutDerivative(at: futureMask(tokens)) }
-    let mixed = matmul(scores.softmax(), value)
+    let mixed = matmul(dropout(scores.softmax(), mode: mode), value)
       .transposed([0, 2, 1, 3])
       .reshaped(to: [batch * tokens, dimensions])
     return output(mixed, mode: mode).reshaped(to: shape)
@@ -57,17 +64,21 @@ public struct TransformerBlock: Layer {
   public var feedForwardNorm: LayerNorm
   public var expand: Dense
   public var contract: Dense
+  /// Drops outputs of the two layer network while training.
+  @noDerivative public let dropout: Dropout
 
   public init(
-    dimensions: Int, heads: Int, causal: Bool = false, using generator: inout SeededGenerator
+    dimensions: Int, heads: Int, causal: Bool = false, dropout: Float = 0,
+    using generator: inout SeededGenerator
   ) {
     attentionNorm = LayerNorm(dimensions: dimensions)
     attention = SelfAttention(
-      dimensions: dimensions, heads: heads, causal: causal, using: &generator)
+      dimensions: dimensions, heads: heads, causal: causal, dropout: dropout, using: &generator)
     feedForwardNorm = LayerNorm(dimensions: dimensions)
     expand = Dense(
       inputs: dimensions, outputs: 4 * dimensions, activation: .relu, using: &generator)
     contract = Dense(inputs: 4 * dimensions, outputs: dimensions, using: &generator)
+    self.dropout = Dropout(rate: dropout, seed: dropout > 0 ? generator.next() : 0)
   }
 
   @differentiable(reverse)
@@ -75,6 +86,7 @@ public struct TransformerBlock: Layer {
     let shape = withoutDerivative(at: input.shape)
     let attended = input + attention(attentionNorm(input, mode: mode), mode: mode)
     let flat = feedForwardNorm(attended, mode: mode).reshaped(to: [shape[0] * shape[1], shape[2]])
-    return attended + contract(expand(flat, mode: mode), mode: mode).reshaped(to: shape)
+    let changed = contract(expand(flat, mode: mode), mode: mode)
+    return attended + dropout(changed, mode: mode).reshaped(to: shape)
   }
 }
