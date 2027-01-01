@@ -54,3 +54,9 @@ been tuned.
 - Added [API.md](API.md).
 - Removed the old `docs/DifferentiableProgramming.md`, its images, and the README's Swift for
   TensorFlow section.
+
+## 2027-01-01: Repository renamed
+
+- `RahulBhalley/s4tf` is now `RahulBhalley/Nabla`; GitHub redirects the old address.
+- The local folder is `~/Developer-Local/Nabla`, with a link left at `~/Developer-Local/s4tf`.
+- 30 tests passed after a clean rebuild from the new path.
