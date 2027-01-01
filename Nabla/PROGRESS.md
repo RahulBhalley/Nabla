@@ -228,3 +228,10 @@ results as before.
   addition about 13 times slower.
 - 85 tests pass in debug and release with the device set to `automatic`, `gpu` and `cpu`.
   Expected values come from PyTorch's documented formulas; PyTorch itself was not run.
+
+## 2027-01-01: torch.nn, batch 2 (dropout, linear, sparse, containers)
+
+- `ChannelDropout`, `AlphaDropout`, `Bilinear`, `Identity`, `EmbeddingBag`, `Flatten`,
+  `Unflatten`, `LayerStack`.
+- 91 tests pass in debug and release. Alpha dropout keeps mean 0 and variance 1 on normal
+  data, checked on 200,000 values.

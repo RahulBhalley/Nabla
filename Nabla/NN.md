@@ -35,8 +35,24 @@ All take `reduction: .mean` (default), `.sum` or `.none`.
 | CTCLoss | `ctcLoss` (`[batch, time, classes]`, runs on the CPU) |
 | CosineSimilarity, PairwiseDistance | `cosineSimilarity`, `pairwiseDistance` |
 
+## Dropout, linear, sparse and containers
+
+| PyTorch | Nabla |
+|---|---|
+| Dropout | `Dropout(rate:seed:)` |
+| Dropout1d, Dropout2d, Dropout3d | `ChannelDropout(rate:seed:)` |
+| AlphaDropout, FeatureAlphaDropout | `AlphaDropout(rate:wholeChannels:seed:)` |
+| Identity, Linear, Bilinear | `Identity()`, `Dense(inputs:outputs:activation:)` (always has a bias), `Bilinear` |
+| Embedding, EmbeddingBag | `Embedding`, `EmbeddingBag(vocabulary:dimensions:pooling:)` (rows of equal length) |
+| Flatten, Unflatten | `Flatten()`, `Unflatten(axis:into:)`, or `x.flattened()`, `x.unflattened(axis:into:)` |
+| Module | any `@Model` struct |
+| Sequential | `Sequential(a, b)` for two layers of different types; `LayerStack([...])` for many of one type |
+| ModuleList, ParameterList | a Swift array of layers or of `Tensor<Float>` |
+| ModuleDict, ParameterDict | not provided; use a `@Model` struct with named properties |
+| LazyLinear and other lazy modules | not provided; Nabla layers take their sizes when created |
+| Module hooks | not provided |
+
 ## Still planned
 
-Containers, linear, sparse, dropout, convolution, pooling, padding, vision, shuffle,
-normalization, recurrent, transformer and utility items. Existing so far: `Dense` (Linear),
-`Embedding`, `Dropout`, `LayerNorm`, `Conv2D`, `maxPool2d`, `Sequential`, `TransformerBlock`.
+Convolution, pooling, padding, vision, shuffle, normalization, recurrent, transformer and
+utility items. Existing so far: `LayerNorm`, `Conv2D`, `maxPool2d`, `TransformerBlock`.
