@@ -11,20 +11,6 @@ public protocol Layer: ParameterContainer {
   func callAsFunction(_ input: Input, mode: Mode) -> Output
 }
 
-public enum Activation: Sendable {
-  case identity, relu, tanh, sigmoid
-
-  @differentiable(reverse)
-  public func callAsFunction(_ x: Tensor<Float>) -> Tensor<Float> {
-    switch self {
-    case .identity: return x
-    case .relu: return x.relu()
-    case .tanh: return x.tanh()
-    case .sigmoid: return x.sigmoid()
-    }
-  }
-}
-
 /// `activation(input * weight + bias)` for `[batch, inputs]`.
 @Model
 public struct Dense: Layer {

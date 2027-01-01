@@ -8,10 +8,13 @@ public enum UnaryOperation<Element: Sendable>: Sendable {
   // Local slopes used by derivative rules.
   case reciprocal, halfReciprocal, oneMinusSquare, isPositive, sigmoidSlope
   case powerSlope(Element)
+  case abs, sign, erf, softplus
 }
 
 public enum BinaryOperation: Sendable {
   case add, subtract, multiply, divide, equal
+  /// `maximum` keeps NaN; `greaterOrEqual` gives 1 or 0.
+  case maximum, greaterOrEqual
 }
 
 extension FloatingElement {
@@ -40,6 +43,11 @@ extension FloatingElement {
     case .isPositive: return each { $0 > 0 ? 1 : 0 }
     case .sigmoidSlope: return each { $0 * (1 - $0) }
     case .powerSlope(let p): return each { p * power($0, p - 1) }
+    case .abs: return each { Swift.abs($0) }
+    case .sign: return each { $0 > 0 ? 1 : ($0 < 0 ? -1 : 0) }
+    case .erf: return each(errorFunction)
+    case .softplus:
+      return each { $0 > 0 ? $0 + logarithm(1 + exponential(-$0)) : logarithm(1 + exponential($0)) }
     }
   }
 
@@ -58,6 +66,8 @@ extension FloatingElement {
     case .multiply: return each { $0 * $1 }
     case .divide: return each { $0 / $1 }
     case .equal: return each { $0 == $1 ? 1 : 0 }
+    case .maximum: return each { $0.isNaN || $0 >= $1 ? $0 : $1 }
+    case .greaterOrEqual: return each { $0 >= $1 ? 1 : 0 }
     }
   }
 

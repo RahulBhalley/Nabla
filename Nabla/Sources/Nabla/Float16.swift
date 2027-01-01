@@ -16,6 +16,8 @@ extension Float16: FloatingElement {
     Float16(Darwin.powf(Float(x), Float(y)))
   }
 
+  public static func errorFunction(_ x: Float16) -> Float16 { Float16(Darwin.erff(Float(x))) }
+
   public static func total(_ values: [Float16]) -> Float16 {
     var result: Float = 0
     for value in values { result += Float(value) }

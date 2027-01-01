@@ -215,3 +215,16 @@ epoch 3: loss 0.06862411, test accuracy 97.91%, training took 19.186840584 secon
 run; the previous commit, rerun next to it, timed the same on the CPU. MNIST (97.35%),
 `NablaCNN` (97.9%) and the first 500 transformer steps (held-out loss 2.2318716) gave the same
 results as before.
+
+## 2027-01-01: torch.nn, batch 1 (activations, losses, distances)
+
+- Added every torch.nn activation except MultiheadAttention, every loss except the adaptive
+  softmax one, and both distances. Coverage is listed in `NN.md`.
+- **Fixed a GPU bug:** `tanh` returned NaN for large inputs (it was already in the library).
+- **Worked around a compiler bug:** in release builds, `tripletMarginLoss(swap: true)` gave
+  the wrong gradient and some gradient checks crashed. Debug builds were right. Turning off
+  the `devirtualizer` pass for the library fixes it; benchmarks and training results did not
+  change. Turning off `sil-combine` or `inline` also fixed it, but `sil-combine` made CPU
+  addition about 13 times slower.
+- 85 tests pass in debug and release with the device set to `automatic`, `gpu` and `cpu`.
+  Expected values come from PyTorch's documented formulas; PyTorch itself was not run.

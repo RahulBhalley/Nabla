@@ -16,7 +16,15 @@ let package = Package(
         .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
         .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
       ]),
-    .target(name: "Nabla", dependencies: ["NablaMacros"]),
+    .target(
+      name: "Nabla", dependencies: ["NablaMacros"],
+      // Do not remove without running `scripts/swiftw test -c release`. With the devirtualizer
+      // pass on, Swift 6.4.4 miscompiles some gradient rules: wrong gradients (seen in
+      // `tripletMarginLoss`) and crashes, with no warning.
+      swiftSettings: [
+        .unsafeFlags(
+          ["-Xllvm", "-sil-disable-pass=devirtualizer"], .when(configuration: .release))
+      ]),
     .executableTarget(name: "NablaDemo", dependencies: ["Nabla"]),
     .executableTarget(name: "NablaMNIST", dependencies: ["Nabla"]),
     .executableTarget(name: "NablaBench", dependencies: ["Nabla"]),

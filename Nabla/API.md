@@ -215,6 +215,17 @@ unchanged.
 `scripts/swiftw run NablaCNN -c release` (MNIST) and `scripts/swiftw run NablaText -c release`
 (a small character transformer trained on this repository's `docs`).
 
+## Activations, losses and distances
+
+[NN.md](NN.md) lists them all beside their PyTorch names.
+
+## A compiler bug to know about
+
+Swift 6.4.4 can miscompile gradient rules in optimized builds, giving wrong gradients without
+any warning. Nabla turns off the compiler pass involved for its own release builds (see
+`Package.swift`). If you write differentiable functions in your own target, check their
+gradients in a release build, for example against finite differences.
+
 ## Not there yet
 
 `Float16` layers and mixed precision training, saving dropout and data loader positions, GPU `argmax`.

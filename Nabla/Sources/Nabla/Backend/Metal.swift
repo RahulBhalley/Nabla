@@ -89,6 +89,21 @@ private let elementwiseSource = """
   #include <metal_stdlib>
   using namespace metal;
 
+  // Metal has no erf. Near zero a Taylor series keeps the relative error small; further out,
+  // Abramowitz and Stegun 7.1.26 (absolute error below 1.5e-7).
+  static float error_function(float x) {
+    const float a = abs(x);
+    if (a < 0.5f) {
+      const float q = x * x;
+      return 1.12837917f * x
+          * (1.0f + q * (-1.0f / 3 + q * (0.1f + q * (-1.0f / 42 + q / 216))));
+    }
+    const float t = 1.0f / (1.0f + 0.3275911f * a);
+    const float p = t * (0.254829592f + t * (-0.284496736f
+        + t * (1.421413741f + t * (-1.453152027f + t * 1.061405429f))));
+    return copysign(1.0f - p * exp(-a * a), x);
+  }
+
   kernel void unary(
       device const element* x [[buffer(0)]], device element* out [[buffer(1)]],
       constant uint* p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
@@ -100,7 +115,8 @@ private let elementwiseSource = """
       case 1: r = exp(v); break;
       case 2: r = log(v); break;
       case 3: r = sqrt(v); break;
-      case 4: r = tanh(v); break;
+      // Metal's tanh gives NaN for large inputs; past 20 the answer is 1 in Float.
+      case 4: r = abs(v) > 20.0f ? copysign(1.0f, v) : tanh(v); break;
       case 5: r = v > 0.0f ? v : 0.0f; break;
       case 6: r = 1.0f / (1.0f + exp(-v)); break;
       case 7: r = v * s; break;
@@ -112,6 +128,10 @@ private let elementwiseSource = """
       case 13: r = v > 0.0f ? 1.0f : 0.0f; break;
       case 14: r = v * (1.0f - v); break;
       case 15: r = s * pow(v, s - 1.0f); break;
+      case 16: r = abs(v); break;
+      case 17: r = v > 0.0f ? 1.0f : (v < 0.0f ? -1.0f : 0.0f); break;
+      case 18: r = error_function(v); break;
+      case 19: r = v > 0.0f ? v + log(1.0f + exp(-v)) : log(1.0f + exp(v)); break;
     }
     out[i] = r;
   }
@@ -129,6 +149,8 @@ private let elementwiseSource = """
       case 2: r = x * y; break;
       case 3: r = x / y; break;
       case 4: r = x == y ? 1.0f : 0.0f; break;
+      case 5: r = isnan(x) || x >= y ? x : y; break;
+      case 6: r = x >= y ? 1.0f : 0.0f; break;
     }
     out[i] = r;
   }

@@ -76,6 +76,10 @@ extension Tensor where Element: FloatingElement {
     case .isPositive: (code, value) = (13, 0)
     case .sigmoidSlope: (code, value) = (14, 0)
     case .powerSlope(let p): (code, value) = (15, p)
+    case .abs: (code, value) = (16, 0)
+    case .sign: (code, value) = (17, 0)
+    case .erf: (code, value) = (18, 0)
+    case .softplus: (code, value) = (19, 0)
     }
     return Self.queued(
       metal, .unary, shape: shape, inputs: [self],
@@ -98,6 +102,8 @@ extension Tensor where Element: FloatingElement {
     case .multiply: code = 2
     case .divide: code = 3
     case .equal: code = 4
+    case .maximum: code = 5
+    case .greaterOrEqual: code = 6
     }
     return queued(
       metal, .binary, shape: shape, inputs: [left, right],
