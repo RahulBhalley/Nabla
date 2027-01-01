@@ -30,6 +30,13 @@ let package = Package(
     .executableTarget(name: "NablaBench", dependencies: ["Nabla"]),
     .executableTarget(name: "NablaText", dependencies: ["Nabla"]),
     .executableTarget(name: "NablaCNN", dependencies: ["Nabla"]),
+    .executableTarget(
+      name: "NablaDCGAN", dependencies: ["Nabla"],
+      // The compiler bug described above, for this program's own gradient rules.
+      swiftSettings: [
+        .unsafeFlags(
+          ["-Xllvm", "-sil-disable-pass=devirtualizer"], .when(configuration: .release))
+      ]),
     .testTarget(name: "NablaTests", dependencies: ["Nabla"]),
   ]
 )
