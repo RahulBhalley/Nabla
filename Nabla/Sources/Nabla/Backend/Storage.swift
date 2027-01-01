@@ -38,8 +38,12 @@ final class Storage<Element: TensorElement>: @unchecked Sendable {
       let resident = state.resident!
       if let pending = resident.pending { MetalBackend.shared!.finish(pending) }
       state.resident!.pending = nil
-      let pointer = resident.buffer.contents().bindMemory(to: Element.self, capacity: count)
-      let array = Array(UnsafeBufferPointer(start: pointer, count: count))
+      // `contents()` autoreleases the buffer. A command line program has no run loop to drain
+      // the pool, so without this every buffer that was read would be kept forever.
+      let array = autoreleasepool {
+        let pointer = resident.buffer.contents().bindMemory(to: Element.self, capacity: count)
+        return Array(UnsafeBufferPointer(start: pointer, count: count))
+      }
       state.array = array
       return array
     }

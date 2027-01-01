@@ -149,6 +149,44 @@ Each returns the mean as a single number.
 
 Create the optimizer for one model, then call `update(&model, with: gradient)`.
 
+## Convolution and attention
+
+Images are `[batch, height, width, channels]`; sequences are `[batch, tokens, dimensions]`.
+
+| API | Meaning |
+|---|---|
+| `x.patches(height:width:stride:padding:)` | Every window: `[batch, rows, columns, height, width, channels]` |
+| `x.maxPool2d(size:stride:)` | Largest value per window and channel; stride defaults to size |
+| `Conv2D(inputs:outputs:size:stride:padding:activation:using:)` | Convolution layer |
+| `SelfAttention(dimensions:heads:causal:using:)` | Multi-head self-attention; `causal` hides later tokens |
+| `TransformerBlock(dimensions:heads:causal:using:)` | Pre-norm attention and a ReLU network, each added to its input |
+
+## Data
+
+`LabeledDataset(inputs:labels:)` pairs one label with each row of inputs. `DataLoader` batches
+any `Dataset` (`count` and `batch(_:)`), reshuffling each epoch from a seed.
+
+```swift
+var loader = DataLoader(train, batchSize: 128, shuffle: true, dropLast: false, seed: 42)
+for (inputs, labels) in loader.epoch() { /* train */ }
+```
+
+## Saving and loading weights
+
+```swift
+try model.saveWeights(to: url)
+try model.loadWeights(from: url)  // into a model built the same way
+```
+
+The file holds parameter shapes and `Float` values in declaration order, not the model's
+structure. A file that is damaged or does not match throws `WeightError` and leaves the model
+unchanged. Optimizer state is not saved.
+
+## Examples
+
+`scripts/swiftw run NablaCNN -c release` (MNIST) and `scripts/swiftw run NablaText -c release`
+(a small character transformer trained on this repository's `docs`).
+
 ## Not there yet
 
-GPU kernels for slicing, joining and row selection, convolution, attention, `Float16`, data loader, saving and loading weights.
+GPU kernels for slicing, joining and row selection, `Float16`, saving optimizer state, dropout inside attention.

@@ -146,3 +146,46 @@ On the default device MNIST takes 1.6 s per epoch, as before.
 Reading it: for training, `gpu` is the fastest setting at every size measured. `automatic` is
 still cautious. Lowering its matmul threshold to 8M made MNIST slower (2.2 to 2.9 s), because
 work moved back and forth between CPU and GPU, so the threshold was left at 500M.
+
+## 2027-01-01: milestone 4
+
+- Added `DataLoader`, weight saving and loading, `Conv2D`, max pooling, self-attention and
+  `TransformerBlock`. Convolution's window extraction and its gradient have GPU kernels.
+- 59 tests pass in debug and release with the device set to `automatic`, `gpu` and `cpu`.
+- **Memory leak fixed** (present since the GPU storage redesign): reading a GPU result left its
+  buffer in an autorelease pool that a command line program never drains. A 3,000 step
+  transformer run was killed part way (exit 137). A 400 step run went from about 2.6 GB and
+  rising to about 100 MB. A new test fails without the fix.
+
+Character transformer (`NablaText`, `NABLA_DEVICE=gpu`, 2 blocks, 64 dimensions, 4 heads,
+context 64, batch 32, 1.78M characters of this repository's docs). Peak memory seen: 132 MB.
+
+```text
+untrained held-out loss 4.87202
+step 500: loss 2.5438707, held-out 2.2318716, 28.499009458 seconds
+step 1000: loss 1.8828069, held-out 1.9465767, 28.568569625000002 seconds
+step 1500: loss 1.6861689, held-out 1.8451602, 36.197013708 seconds
+step 2000: loss 1.6015799, held-out 1.8010811, 39.142530582999996 seconds
+step 2500: loss 1.5502801, held-out 1.7393773, 37.296186833 seconds
+step 3000: loss 1.5114067, held-out 1.7148682, 33.281881416 seconds
+saved weights, reloaded, outputs identical: true
+```
+
+Sample (temperature 0.6), followed in the output by a long run of spaces:
+
+```text
+The compiler of `$(bridge_method` conventions the compiler type arguments perform a see conform
+```
+
+It has learned words and markup, not meaning. The held-out part is the last tenth of the files
+in name order. 100 steps took 5.8 s on the GPU and 23.9 s on the CPU.
+
+Convolutional network (`NablaCNN`, `NABLA_DEVICE=gpu`, 8 and 16 filters):
+
+```text
+epoch 1: loss 0.31323037, test accuracy 96.5%, training took 17.280709 seconds
+epoch 2: loss 0.092209674, test accuracy 97.96000000000001%, training took 18.078736 seconds
+epoch 3: loss 0.06862411, test accuracy 97.91%, training took 19.186840584 seconds
+```
+
+`NablaMNIST` (97.35%) and `NablaDemo` on the GPU still behave as before.

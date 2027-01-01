@@ -20,6 +20,8 @@ let package = Package(
     .executableTarget(name: "NablaDemo", dependencies: ["Nabla"]),
     .executableTarget(name: "NablaMNIST", dependencies: ["Nabla"]),
     .executableTarget(name: "NablaBench", dependencies: ["Nabla"]),
+    .executableTarget(name: "NablaText", dependencies: ["Nabla"]),
+    .executableTarget(name: "NablaCNN", dependencies: ["Nabla"]),
     .testTarget(name: "NablaTests", dependencies: ["Nabla"]),
   ]
 )

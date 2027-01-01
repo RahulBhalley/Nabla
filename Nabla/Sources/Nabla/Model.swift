@@ -22,7 +22,7 @@ extension ParameterVector {
 /// Something that holds trainable parameters.
 public protocol ParameterContainer: Differentiable where TangentVector: ParameterVector {
   /// The current parameters, laid out like a gradient. Used for weight decay and saving.
-  var parameterValues: TangentVector { get }
+  var parameterValues: TangentVector { get set }
 }
 
 extension Tensor: ParameterVector where Element == Float {
@@ -32,7 +32,13 @@ extension Tensor: ParameterVector where Element == Float {
 }
 
 extension Tensor: ParameterContainer where Element == Float {
-  public var parameterValues: Tensor { self }
+  public var parameterValues: Tensor {
+    get { self }
+    set {
+      precondition(newValue.shape == shape, "cannot replace shape \(shape) with \(newValue.shape)")
+      self = newValue
+    }
+  }
 }
 
 // The tangent of an array of layers. Its `zero` is the empty array.
@@ -52,6 +58,10 @@ extension Array.DifferentiableView: ParameterVector where Element: ParameterVect
 
 extension Array: ParameterContainer where Element: ParameterContainer {
   public var parameterValues: TangentVector {
-    TangentVector(map(\.parameterValues))
+    get { TangentVector(map(\.parameterValues)) }
+    set {
+      precondition(newValue.base.count == count, "layer counts differ")
+      for index in indices { self[index].parameterValues = newValue.base[index] }
+    }
   }
 }

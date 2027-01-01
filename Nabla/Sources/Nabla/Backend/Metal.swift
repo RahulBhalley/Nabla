@@ -164,10 +164,51 @@ private let elementwiseSource = """
     }
     out[i] = result;
   }
+
+  // Window p: batch, h, w, channels, height, width, stride, padding, rows, columns.
+  kernel void patches(
+      device const float* x [[buffer(0)]], device float* out [[buffer(1)]],
+      constant uint* p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    uint rest = i;
+    const uint c = rest % p[3]; rest /= p[3];
+    const uint q = rest % p[5]; rest /= p[5];
+    const uint r = rest % p[4]; rest /= p[4];
+    const uint column = rest % p[9]; rest /= p[9];
+    const uint row = rest % p[8];
+    const uint b = rest / p[8];
+    const int y = int(row * p[6] + r) - int(p[7]);
+    const int z = int(column * p[6] + q) - int(p[7]);
+    const bool inside = y >= 0 && y < int(p[1]) && z >= 0 && z < int(p[2]);
+    out[i] = inside ? x[((b * p[1] + y) * p[2] + z) * p[3] + c] : 0.0f;
+  }
+
+  // Each input element gathers from the windows that contain it, so no atomics are needed.
+  kernel void unpatches(
+      device const float* x [[buffer(0)]], device float* out [[buffer(1)]],
+      constant uint* p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    uint rest = i;
+    const uint c = rest % p[3]; rest /= p[3];
+    const int z = int(rest % p[2]) + int(p[7]); rest /= p[2];
+    const int y = int(rest % p[1]) + int(p[7]);
+    const uint b = rest / p[1];
+    float sum = 0.0f;
+    for (int r = 0; r < int(p[4]); r++) {
+      if ((y - r) < 0 || (y - r) % int(p[6]) != 0) continue;
+      const uint row = uint(y - r) / p[6];
+      if (row >= p[8]) continue;
+      for (int q = 0; q < int(p[5]); q++) {
+        if ((z - q) < 0 || (z - q) % int(p[6]) != 0) continue;
+        const uint column = uint(z - q) / p[6];
+        if (column >= p[9]) continue;
+        sum += x[((((b * p[8] + row) * p[9] + column) * p[4] + r) * p[5] + q) * p[3] + c];
+      }
+    }
+    out[i] = sum;
+  }
   """
 
 enum MetalKernel: String, CaseIterable {
-  case unary, binary, strided, reduce
+  case unary, binary, strided, reduce, patches, unpatches
 }
 
 /// One serial queue of GPU work. Dispatches are collected into a command buffer and run in

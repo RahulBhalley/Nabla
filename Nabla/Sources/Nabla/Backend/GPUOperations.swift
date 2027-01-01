@@ -154,6 +154,25 @@ extension Tensor where Element: FloatingElement {
     return result.reshaped(to: target)
   }
 
+  func gpuPatches(_ window: Window) -> Tensor? {
+    gpuWindowed(window, kernel: .patches, shape: window.output)
+  }
+
+  func gpuUnpatches(_ window: Window) -> Tensor? {
+    gpuWindowed(window, kernel: .unpatches, shape: window.input)
+  }
+
+  private func gpuWindowed(_ window: Window, kernel: MetalKernel, shape newShape: [Int]) -> Tensor? {
+    let total = elementCount(newShape)
+    guard
+      let metal = Self.gpu(work: total, threshold: elementThreshold, inputs: [self], outputs: total)
+    else { return nil }
+    let parameters = (window.input + [window.height, window.width, window.stride, window.padding]
+      + [window.output[1], window.output[2]]).map { UInt32($0) }
+    return Self.queued(
+      metal, kernel, shape: newShape, inputs: [self], parameters: parameters, threads: total)
+  }
+
   static func gpuMatmul(_ a: Tensor, _ b: Tensor, shape: [Int]) -> Tensor? {
     let (rows, columns) = (shape[shape.count - 2], shape[shape.count - 1])
     let inner = a.shape[a.rank - 1]

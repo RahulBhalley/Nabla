@@ -97,7 +97,12 @@ public struct ModelMacro: MemberMacro, ExtensionMacro {
       """
     let values = properties.map { "\($0.name): \($0.name).parameterValues" }.joined(separator: ", ")
     let parameterValues: DeclSyntax = """
-      \(raw: access)var parameterValues: TangentVector { TangentVector(\(raw: values)) }
+      \(raw: access)var parameterValues: TangentVector {
+        get { TangentVector(\(raw: values)) }
+        set {
+          \(raw: each { "self.\($0).parameterValues = newValue.\($0)" })
+        }
+      }
       """
     return [tangent, move, parameterValues]
   }
