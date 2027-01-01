@@ -6,32 +6,33 @@ extension Tensor where Element: FloatingElement {
   @differentiable(reverse)
   public func expanded(to target: [Int]) -> Tensor {
     if target == shape { return self }
-    return Tensor(shape: target, values: broadcastOffsets(from: shape, to: target).map { values[$0] })
+    let offsets = broadcastOffsets(from: shape, to: target)
+    return Tensor(shape: target, values: Element.gather(values, at: offsets))
   }
 
   /// The reverse of `expanded(to:)`: adds up the axes that were repeated.
   func summed(to target: [Int]) -> Tensor {
     if target == shape { return self }
-    var result = Array(repeating: Element.zeroValue, count: elementCount(target))
-    for (value, offset) in zip(values, broadcastOffsets(from: target, to: shape)) {
-      result[offset] += value
+    // Adding up everything needs no index table.
+    if elementCount(target) == 1 && target.count <= rank {
+      return Tensor(shape: target, values: [Element.total(values)])
     }
-    return Tensor(shape: target, values: result)
+    let offsets = broadcastOffsets(from: target, to: shape)
+    return Tensor(
+      shape: target,
+      values: Element.scatterAdd(values, at: offsets, count: elementCount(target)))
   }
 
-  func map(_ transform: (Element) -> Element) -> Tensor {
-    Tensor(shape: shape, values: values.map(transform))
+  func map(_ operation: UnaryOperation<Element>) -> Tensor {
+    Tensor(shape: shape, values: Element.apply(operation, to: values))
   }
 
-  /// Applies `combine` elementwise with broadcasting.
-  static func zipped(_ a: Tensor, _ b: Tensor, _ combine: (Element, Element) -> Element) -> Tensor {
-    if a.shape == b.shape {
-      return Tensor(shape: a.shape, values: Swift.zip(a.values, b.values).map { combine($0, $1) })
-    }
-    let shape = broadcastShape(a.shape, b.shape)
+  /// Applies `operation` elementwise with broadcasting.
+  static func zipped(_ a: Tensor, _ b: Tensor, _ operation: BinaryOperation) -> Tensor {
+    let shape = a.shape == b.shape ? a.shape : broadcastShape(a.shape, b.shape)
     let left = a.expanded(to: shape).values
     let right = b.expanded(to: shape).values
-    return Tensor(shape: shape, values: Swift.zip(left, right).map { combine($0, $1) })
+    return Tensor(shape: shape, values: Element.combine(left, right, operation))
   }
 
   @derivative(of: expanded)

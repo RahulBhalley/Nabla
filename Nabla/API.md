@@ -81,6 +81,24 @@ All are differentiable except `argmax` and `oneHot`. Binary operations broadcast
 
 Wrong shapes stop the program with a message.
 
+## Devices
+
+Matrix products can run on the CPU or on the GPU through our own Metal shader. Everything else
+runs on the CPU. Tensors live in main memory, so each GPU call copies its inputs and result.
+
+| Setting | Meaning |
+|---|---|
+| `.automatic` (default) | GPU for `Float` products of 500M multiply-adds or more |
+| `.cpu` | CPU only |
+| `.gpu` | Every `Float` product on the GPU; `Double` stays on the CPU |
+
+```swift
+let product = Compute.$device.withValue(.gpu) { matmul(a, b) }
+```
+
+`NABLA_DEVICE=cpu|gpu|automatic` sets the default for a run. `Compute.isGPUAvailable` says
+whether there is a usable GPU. `scripts/swiftw run NablaBench -c release` times both.
+
 ## Models
 
 `@Model` on a struct generates its gradient type (`TangentVector`), `move(by:)` and
@@ -126,4 +144,4 @@ Create the optimizer for one model, then call `update(&model, with: gradient)`.
 
 ## Not there yet
 
-GPU (Metal), convolution, attention, `Float16`, data loader, saving and loading weights.
+GPU kernels beyond matmul, tensors that stay on the GPU, convolution, attention, `Float16`, data loader, saving and loading weights.

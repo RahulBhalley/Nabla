@@ -10,17 +10,8 @@ public func matmul<Element: FloatingElement>(
   let batch = broadcastShape(Array(a.shape.dropLast(2)), Array(b.shape.dropLast(2)))
   let left = a.expanded(to: batch + [rows, inner]).values
   let right = b.expanded(to: batch + [inner, columns]).values
-  var result = [Element](repeating: 0, count: elementCount(batch) * rows * columns)
-  for n in 0..<elementCount(batch) {
-    for row in 0..<rows {
-      let out = (n * rows + row) * columns
-      for k in 0..<inner {
-        let x = left[(n * rows + row) * inner + k]
-        let from = (n * inner + k) * columns
-        for column in 0..<columns { result[out + column] += x * right[from + column] }
-      }
-    }
-  }
+  let result = Element.matrixProduct(
+    left, right, batches: elementCount(batch), rows: rows, inner: inner, columns: columns)
   return Tensor(shape: batch + [rows, columns], values: result)
 }
 

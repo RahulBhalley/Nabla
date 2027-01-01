@@ -3,9 +3,9 @@ extension Tensor: AdditiveArithmetic where Element: FloatingElement {
   public static var zero: Tensor { Tensor(0) }
 
   @differentiable(reverse)
-  public static func + (lhs: Tensor, rhs: Tensor) -> Tensor { zipped(lhs, rhs, +) }
+  public static func + (lhs: Tensor, rhs: Tensor) -> Tensor { zipped(lhs, rhs, .add) }
   @differentiable(reverse)
-  public static func - (lhs: Tensor, rhs: Tensor) -> Tensor { zipped(lhs, rhs, -) }
+  public static func - (lhs: Tensor, rhs: Tensor) -> Tensor { zipped(lhs, rhs, .subtract) }
 }
 
 extension Tensor: Differentiable where Element: FloatingElement {
@@ -21,15 +21,15 @@ extension Tensor: Differentiable where Element: FloatingElement {
 extension Tensor where Element: FloatingElement {
   /// Elementwise product with broadcasting. `matmul` is the matrix product.
   @differentiable(reverse)
-  public static func * (lhs: Tensor, rhs: Tensor) -> Tensor { zipped(lhs, rhs, *) }
+  public static func * (lhs: Tensor, rhs: Tensor) -> Tensor { zipped(lhs, rhs, .multiply) }
   @differentiable(reverse)
-  public static func / (lhs: Tensor, rhs: Tensor) -> Tensor { zipped(lhs, rhs, /) }
+  public static func / (lhs: Tensor, rhs: Tensor) -> Tensor { zipped(lhs, rhs, .divide) }
   @differentiable(reverse)
-  public static func * (lhs: Tensor, rhs: Element) -> Tensor { lhs.map { $0 * rhs } }
+  public static func * (lhs: Tensor, rhs: Element) -> Tensor { lhs.map(.multiply(rhs)) }
   @differentiable(reverse)
-  public static func / (lhs: Tensor, rhs: Element) -> Tensor { lhs.map { $0 / rhs } }
+  public static func / (lhs: Tensor, rhs: Element) -> Tensor { lhs.map(.divide(rhs)) }
   @differentiable(reverse)
-  public static prefix func - (x: Tensor) -> Tensor { x.map { -$0 } }
+  public static prefix func - (x: Tensor) -> Tensor { x.map(.negate) }
 
   @derivative(of: +)
   @usableFromInline
@@ -90,7 +90,7 @@ extension Tensor where Element: FloatingElement {
   ) {
     return (lhs * rhs, { v in
       let v = v.expanded(to: lhs.shape)
-      return (v * rhs, (v * lhs).values.reduce(0, +))
+      return (v * rhs, Element.total((v * lhs).values))
     })
   }
 
@@ -102,7 +102,7 @@ extension Tensor where Element: FloatingElement {
     let value = lhs / rhs
     return (value, { v in
       let v = v.expanded(to: lhs.shape)
-      return (v / rhs, -(v * value).values.reduce(0, +) / rhs)
+      return (v / rhs, -Element.total((v * value).values) / rhs)
     })
   }
 

@@ -1,18 +1,18 @@
 extension Tensor where Element: FloatingElement {
   @differentiable(reverse)
-  public func exp() -> Tensor { map(Element.exponential) }
+  public func exp() -> Tensor { map(.exp) }
   @differentiable(reverse)
-  public func log() -> Tensor { map(Element.logarithm) }
+  public func log() -> Tensor { map(.log) }
   @differentiable(reverse)
-  public func sqrt() -> Tensor { map { $0.squareRoot() } }
+  public func sqrt() -> Tensor { map(.sqrt) }
   @differentiable(reverse)
-  public func tanh() -> Tensor { map(Element.hyperbolicTangent) }
+  public func tanh() -> Tensor { map(.tanh) }
   @differentiable(reverse)
-  public func relu() -> Tensor { map { $0 > 0 ? $0 : 0 } }
+  public func relu() -> Tensor { map(.relu) }
   @differentiable(reverse)
-  public func sigmoid() -> Tensor { map { 1 / (1 + Element.exponential(-$0)) } }
+  public func sigmoid() -> Tensor { map(.sigmoid) }
   @differentiable(reverse, wrt: self)
-  public func pow(_ exponent: Element) -> Tensor { map { Element.power($0, exponent) } }
+  public func pow(_ exponent: Element) -> Tensor { map(.power(exponent)) }
 
   /// Shared shape of every elementwise derivative: tangent times the local slope.
   private func elementwise(_ value: Tensor, slope: @escaping () -> Tensor) -> (
@@ -32,39 +32,39 @@ extension Tensor where Element: FloatingElement {
   @derivative(of: log)
   @usableFromInline
   func vjpLog() -> (value: Tensor, pullback: (Tensor) -> Tensor) {
-    elementwise(log()) { self.map { 1 / $0 } }
+    elementwise(log()) { self.map(.reciprocal) }
   }
 
   @derivative(of: sqrt)
   @usableFromInline
   func vjpSqrt() -> (value: Tensor, pullback: (Tensor) -> Tensor) {
     let value = sqrt()
-    return elementwise(value) { value.map { 1 / (2 * $0) } }
+    return elementwise(value) { value.map(.halfReciprocal) }
   }
 
   @derivative(of: tanh)
   @usableFromInline
   func vjpTanh() -> (value: Tensor, pullback: (Tensor) -> Tensor) {
     let value = tanh()
-    return elementwise(value) { value.map { 1 - $0 * $0 } }
+    return elementwise(value) { value.map(.oneMinusSquare) }
   }
 
   @derivative(of: relu)
   @usableFromInline
   func vjpRelu() -> (value: Tensor, pullback: (Tensor) -> Tensor) {
-    elementwise(relu()) { self.map { $0 > 0 ? 1 : 0 } }
+    elementwise(relu()) { self.map(.isPositive) }
   }
 
   @derivative(of: sigmoid)
   @usableFromInline
   func vjpSigmoid() -> (value: Tensor, pullback: (Tensor) -> Tensor) {
     let value = sigmoid()
-    return elementwise(value) { value.map { $0 * (1 - $0) } }
+    return elementwise(value) { value.map(.sigmoidSlope) }
   }
 
   @derivative(of: pow, wrt: self)
   @usableFromInline
   func vjpPow(_ exponent: Element) -> (value: Tensor, pullback: (Tensor) -> Tensor) {
-    elementwise(pow(exponent)) { self.map { exponent * Element.power($0, exponent - 1) } }
+    elementwise(pow(exponent)) { self.map(.powerSlope(exponent)) }
   }
 }

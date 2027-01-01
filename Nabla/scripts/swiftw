@@ -15,7 +15,10 @@ shift
 case "$command" in
   test)
     # The test runner replaces DYLD_LIBRARY_PATH, but it does search the products folder.
-    bin=$("$SWIFT" build --show-bin-path "$@")
+    # Only build settings matter for the products folder; test options would be rejected.
+    configuration=debug
+    case " $* " in *" -c release "*) configuration=release ;; esac
+    bin=$("$SWIFT" build --show-bin-path -c "$configuration")
     mkdir -p "$bin"
     ln -sf "$LIBS/libswift_Differentiation.dylib" "$bin/"
     exec "$SWIFT" test -j 2 "$@"

@@ -60,3 +60,51 @@ been tuned.
 - `RahulBhalley/s4tf` is now `RahulBhalley/Nabla`; GitHub redirects the old address.
 - The local folder is `~/Developer-Local/Nabla`, with a link left at `~/Developer-Local/s4tf`.
 - 30 tests passed after a clean rebuild from the new path.
+
+## 2027-01-01: Milestone 3, faster CPU kernels and a Metal matrix multiply
+
+- Found that tensor operations called from outside the library ran unspecialized: matmul
+  managed 0.1 GFLOPS and adding 1M floats took 203 ms.
+- Fixed by giving `Float` and `Double` their own compiled kernels.
+- Tried `-cross-module-optimization` first. It crashed the Swift 6.4.4 compiler while
+  specializing the derivative of nested `Sequential` layers, so it was dropped.
+- New CPU matmul: 4x16 register tiles, blocked over the inner dimension, multi-core.
+- Our own Metal matmul: 16x16 tiles per SIMD group. Only matmul runs on the GPU.
+- 34 tests passed in debug and release with `NABLA_DEVICE` set to `automatic`, `gpu` and
+  `cpu`. Breaking the GPU kernel's edge padding on purpose made 11 checks fail.
+
+Matrix multiply (`NablaBench`, release, best of several runs, GFLOPS):
+
+| Size (rows x inner x columns) | Before | CPU | GPU |
+|---|---|---|---|
+| 128 x 128 x 128 | 0.1 | 84 | 17 |
+| 128 x 784 x 128 | 0.1 | 149 | 50 |
+| 512 x 512 x 512 | 0.1 | 198 | 186 |
+| 1024 x 1024 x 1024 | 0.1 | 278 | 265 to 278 |
+
+Elementwise on 1M floats, before and after: add 203 ms to 0.09 ms, relu 61 ms to 0.09 ms,
+exp 51 ms to 1.6 ms, sum 246 ms to 0.95 ms.
+
+MNIST, same model and seed as milestone 2, on the default device (CPU at these sizes):
+
+```text
+epoch 1: loss 0.35789233, test accuracy 94.56%, training took 1.622940958 seconds
+epoch 2: loss 0.15997185, test accuracy 96.32%, training took 1.591599375 seconds
+epoch 3: loss 0.11382594, test accuracy 96.81%, training took 1.594595042 seconds
+epoch 4: loss 0.08896191, test accuracy 97.2%, training took 1.593288416 seconds
+epoch 5: loss 0.071597956, test accuracy 97.39%, training took 1.58896525 seconds
+```
+
+The same run with `NABLA_DEVICE=gpu`:
+
+```text
+epoch 1: loss 0.35789233, test accuracy 94.56%, training took 2.7992555 seconds
+epoch 2: loss 0.16007069, test accuracy 96.33%, training took 3.502234458 seconds
+epoch 3: loss 0.11388687, test accuracy 96.78999999999999%, training took 3.552390625 seconds
+epoch 4: loss 0.089024544, test accuracy 97.23%, training took 3.540943541 seconds
+epoch 5: loss 0.07167405, test accuracy 97.37%, training took 3.370948583 seconds
+```
+
+Reading it: 10 times faster than milestone 2. The GPU is no help yet: each call copies its data
+to the GPU and waits, and the shader is untuned. Small differences in loss and accuracy come
+from adding floating point numbers in a different order.

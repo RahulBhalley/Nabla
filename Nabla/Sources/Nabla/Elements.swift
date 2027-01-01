@@ -12,6 +12,16 @@ where TangentVector == Self, RawSignificand: FixedWidthInteger {
   static func logarithm(_ x: Self) -> Self
   static func hyperbolicTangent(_ x: Self) -> Self
   static func power(_ x: Self, _ y: Self) -> Self
+  /// Batched row-major matrix product on the best device for this type.
+  static func apply(_ operation: UnaryOperation<Self>, to x: [Self]) -> [Self]
+  static func combine(_ a: [Self], _ b: [Self], _ operation: BinaryOperation) -> [Self]
+  static func gather(_ values: [Self], at offsets: [Int]) -> [Self]
+  static func scatterAdd(_ values: [Self], at offsets: [Int], count: Int) -> [Self]
+  static func total(_ values: [Self]) -> Self
+  static func maximum(_ values: [Self], outer: Int, size: Int, inner: Int) -> [Self]
+  static func matrixProduct(
+    _ left: [Self], _ right: [Self], batches: Int, rows: Int, inner: Int, columns: Int
+  ) -> [Self]
 }
 
 extension FloatingElement {

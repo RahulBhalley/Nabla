@@ -11,7 +11,7 @@ extension Tensor where Element: FloatingElement {
     let strides = rowMajorStrides(shape)
     let newShape = order.map { shape[$0] }
     let offsets = sourceOffsets(shape: newShape, strides: order.map { strides[$0] })
-    return Tensor(shape: newShape, values: offsets.map { values[$0] })
+    return Tensor(shape: newShape, values: Element.gather(values, at: offsets))
   }
 
   /// Swaps the last two axes.
@@ -37,7 +37,7 @@ extension Tensor where Element: FloatingElement {
   @differentiable(reverse)
   public func slice(_ range: Range<Int>, axis: Int = 0) -> Tensor {
     let (newShape, offsets) = sliceOffsets(range, axis: axis)
-    return Tensor(shape: newShape, values: offsets.map { values[$0] })
+    return Tensor(shape: newShape, values: Element.gather(values, at: offsets))
   }
 
   /// Joins `self` and `other` along `axis`.
@@ -84,7 +84,7 @@ extension Tensor where Element: FloatingElement {
   func vjpSlice(_ range: Range<Int>, axis: Int) -> (value: Tensor, pullback: (Tensor) -> Tensor) {
     let (newShape, offsets) = sliceOffsets(range, axis: axis)
     let old = shape
-    let value = Tensor(shape: newShape, values: offsets.map { values[$0] })
+    let value = Tensor(shape: newShape, values: Element.gather(values, at: offsets))
     return (value, { v in
       var result = Tensor.zeros(old)
       for (element, offset) in zip(v.expanded(to: newShape).values, offsets) {

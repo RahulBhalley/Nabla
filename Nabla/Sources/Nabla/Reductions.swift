@@ -44,17 +44,7 @@ extension Tensor where Element: FloatingElement {
     let axis = normalized(axis: axis)
     let (outer, size, inner) = blocks(axis)
     precondition(size > 0, "max over an empty axis")
-    var result = [Element]()
-    for o in 0..<outer {
-      for i in 0..<inner {
-        var best = values[o * size * inner + i]
-        for k in 1..<size {
-          let value = values[(o * size + k) * inner + i]
-          if value > best || value.isNaN { best = value }
-        }
-        result.append(best)
-      }
-    }
+    let result = Element.maximum(values, outer: outer, size: size, inner: inner)
     var newShape = shape
     newShape.remove(at: axis)
     return Tensor(shape: newShape, values: result)
@@ -109,7 +99,7 @@ extension Tensor where Element: FloatingElement {
     kept[axis] = 1
     let source = shape
     let out = value.shape
-    let isBest = Tensor.zipped(self, value.reshaped(to: kept)) { $0 == $1 ? 1 : 0 }
+    let isBest = Tensor.zipped(self, value.reshaped(to: kept), .equal)
     let ties = isBest.summed(to: kept)
     return (value, { v in
       v.expanded(to: out).reshaped(to: kept).expanded(to: source) * (isBest / ties)
