@@ -195,12 +195,34 @@ public func bceLoss<E: FloatingElement>(
   reduction: Reduction = .mean
 ) -> Tensor<E> {
   requireSameShape(input, target)
-  let floor = E(-100)
-  let low = input.log().clamped(min: floor)
-  let high = (Tensor<E>(1) - input).log().clamped(min: floor)
-  let loss = -(low * target + high * (Tensor<E>(1) - target))
+  let loss = crossEntropyTerms(input, withoutDerivative(at: target))
   if let weight { return (loss * withoutDerivative(at: weight)).reduced(reduction) }
   return loss.reduced(reduction)
+}
+
+/// The two logarithms, each at least -100.
+private func clampedLogs<E: FloatingElement>(_ input: Tensor<E>) -> (Tensor<E>, Tensor<E>) {
+  (input.log().clamped(min: -100), (Tensor<E>(1) - input).log().clamped(min: -100))
+}
+
+@differentiable(reverse, wrt: input)
+private func crossEntropyTerms<E: FloatingElement>(_ input: Tensor<E>, _ target: Tensor<E>)
+  -> Tensor<E>
+{
+  let (low, high) = clampedLogs(input)
+  return -(low * target + high * (Tensor<E>(1) - target))
+}
+
+// PyTorch's gradient. Differentiating the logarithms gives 0 times infinity, which is NaN,
+// when an input is exactly 0 or 1, as a saturated sigmoid is.
+@derivative(of: crossEntropyTerms, wrt: input)
+private func vjpCrossEntropyTerms<E: FloatingElement>(_ input: Tensor<E>, _ target: Tensor<E>)
+  -> (value: Tensor<E>, pullback: (Tensor<E>) -> Tensor<E>)
+{
+  let shape = input.shape
+  let spread = (input * (Tensor<E>(1) - input)).maximum(Tensor<E>(1e-12))
+  let slope = (input - target) / spread
+  return (crossEntropyTerms(input, target), { v in v.expanded(to: shape) * slope })
 }
 
 /// Binary cross entropy of logits. `positiveWeight` scales the loss where the target is 1.

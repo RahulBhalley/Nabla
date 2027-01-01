@@ -451,3 +451,17 @@ private func expectNear(
     #expect(g.values.allSatisfy { $0 == 0 })
   }
 }
+
+@Suite struct SaturatedLossTests {
+  /// PyTorch: the loss stops at 100 and the gradient is (x - y) / max(x (1 - x), 1e-12).
+  @Test(arguments: [Device.cpu, .gpu])
+  func binaryCrossEntropyStaysFiniteAtZeroAndOne(device: Device) {
+    Compute.$device.withValue(device) {
+      let x = Tensor<Float>(shape: [5], values: [0, 1, 0, 1, 0.5])
+      let y = Tensor<Float>(shape: [5], values: [1, 0, 0, 1, 1])
+      #expect(bceLoss(x, y, reduction: .none).values == [100, 100, 0, 0, 0.6931472])
+      let g = gradient(at: x) { bceLoss($0, y, reduction: .sum).item() }
+      #expect(g.values == [-1e12, 1e12, 0, 0, -2])
+    }
+  }
+}
