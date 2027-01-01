@@ -1,0 +1,108 @@
+extension Tensor where Element: FloatingElement {
+  /// The same elements in a new shape.
+  public func reshaped(to newShape: [Int]) -> Tensor { Tensor(shape: newShape, values: values) }
+
+  /// Reorders the axes. Without an argument, reverses them.
+  public func transposed(_ permutation: [Int]? = nil) -> Tensor {
+    let order = permutation ?? Array((0..<rank).reversed())
+    precondition(order.sorted() == Array(0..<rank), "\(order) is not a permutation of rank \(rank)")
+    let strides = rowMajorStrides(shape)
+    let newShape = order.map { shape[$0] }
+    let offsets = sourceOffsets(shape: newShape, strides: order.map { strides[$0] })
+    return Tensor(shape: newShape, values: offsets.map { values[$0] })
+  }
+
+  /// Swaps the last two axes.
+  func matrixTransposed() -> Tensor {
+    var order = Array(0..<rank)
+    order.swapAt(rank - 2, rank - 1)
+    return transposed(order)
+  }
+
+  private func sliceOffsets(_ range: Range<Int>, axis: Int) -> (shape: [Int], offsets: [Int]) {
+    let axis = normalized(axis: axis)
+    precondition(
+      range.lowerBound >= 0 && range.upperBound <= shape[axis],
+      "range \(range) is outside axis \(axis) of shape \(shape)")
+    let strides = rowMajorStrides(shape)
+    var newShape = shape
+    newShape[axis] = range.count
+    let start = range.lowerBound * strides[axis]
+    return (newShape, sourceOffsets(shape: newShape, strides: strides, start: start))
+  }
+
+  /// The elements whose index along `axis` lies in `range`.
+  public func slice(_ range: Range<Int>, axis: Int = 0) -> Tensor {
+    let (newShape, offsets) = sliceOffsets(range, axis: axis)
+    return Tensor(shape: newShape, values: offsets.map { values[$0] })
+  }
+
+  /// Joins `self` and `other` along `axis`.
+  public func concatenated(with other: Tensor, axis: Int = 0) -> Tensor {
+    let axis = normalized(axis: axis)
+    var expected = shape
+    expected[axis] = other.rank == rank ? other.shape[axis] : -1
+    precondition(other.shape == expected, "cannot join \(shape) and \(other.shape) on axis \(axis)")
+    let outer = elementCount(Array(shape[..<axis]))
+    let leftBlock = elementCount(Array(shape[axis...]))
+    let rightBlock = elementCount(Array(other.shape[axis...]))
+    var result = [Element]()
+    result.reserveCapacity(count + other.count)
+    for i in 0..<outer {
+      result += values[i * leftBlock..<(i + 1) * leftBlock]
+      result += other.values[i * rightBlock..<(i + 1) * rightBlock]
+    }
+    var newShape = shape
+    newShape[axis] += other.shape[axis]
+    return Tensor(shape: newShape, values: result)
+  }
+
+  @derivative(of: reshaped)
+  @usableFromInline
+  func vjpReshaped(to newShape: [Int]) -> (value: Tensor, pullback: (Tensor) -> Tensor) {
+    let old = shape
+    return (reshaped(to: newShape), { v in v.expanded(to: newShape).reshaped(to: old) })
+  }
+
+  @derivative(of: transposed)
+  @usableFromInline
+  func vjpTransposed(_ permutation: [Int]?) -> (value: Tensor, pullback: (Tensor) -> Tensor) {
+    let order = permutation ?? Array((0..<rank).reversed())
+    var inverse = order
+    for (new, old) in order.enumerated() { inverse[old] = new }
+    let value = transposed(order)
+    let out = value.shape
+    return (value, { v in v.expanded(to: out).transposed(inverse) })
+  }
+
+  @derivative(of: slice)
+  @usableFromInline
+  func vjpSlice(_ range: Range<Int>, axis: Int) -> (value: Tensor, pullback: (Tensor) -> Tensor) {
+    let (newShape, offsets) = sliceOffsets(range, axis: axis)
+    let old = shape
+    let value = Tensor(shape: newShape, values: offsets.map { values[$0] })
+    return (value, { v in
+      var result = Tensor.zeros(old)
+      for (element, offset) in zip(v.expanded(to: newShape).values, offsets) {
+        result.values[offset] = element
+      }
+      return result
+    })
+  }
+
+  @derivative(of: concatenated)
+  @usableFromInline
+  func vjpConcatenated(with other: Tensor, axis: Int) -> (
+    value: Tensor, pullback: (Tensor) -> (Tensor, Tensor)
+  ) {
+    let axis = normalized(axis: axis)
+    let value = concatenated(with: other, axis: axis)
+    let out = value.shape
+    let split = shape[axis]
+    let end = out[axis]
+    return (value, { v in
+      let v = v.expanded(to: out)
+      return (v.slice(0..<split, axis: axis), v.slice(split..<end, axis: axis))
+    })
+  }
+}

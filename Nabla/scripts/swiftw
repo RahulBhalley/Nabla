@@ -1,0 +1,33 @@
+#!/bin/sh
+# SwiftPM with the swift.org toolchain, which ships _Differentiation.
+# Usage: scripts/swiftw build [options] | test [options] | run <product> [options]
+# Options go to swift build, for example: scripts/swiftw run NablaDemo -c release
+set -eu
+TC="$HOME/Library/Developer/Toolchains/swift-6.4.4-RELEASE.xctoolchain"
+[ -d "$TC" ] || { echo "Swift 6.4.4 toolchain not found at $TC" >&2; exit 1; }
+# macOS has no system copy of libswift_Differentiation, so point at the toolchain's.
+LIBS="$TC/usr/lib/swift/macosx"
+export DYLD_LIBRARY_PATH="$LIBS"
+SWIFT="$TC/usr/bin/swift"
+
+command="${1:?usage: scripts/swiftw build|test|run ...}"
+shift
+case "$command" in
+  test)
+    # The test runner replaces DYLD_LIBRARY_PATH, but it does search the products folder.
+    bin=$("$SWIFT" build --show-bin-path "$@")
+    mkdir -p "$bin"
+    ln -sf "$LIBS/libswift_Differentiation.dylib" "$bin/"
+    exec "$SWIFT" test -j 2 "$@"
+    ;;
+  run)
+    product="${1:?usage: scripts/swiftw run <product> [options]}"
+    shift
+    "$SWIFT" build -j 2 --product "$product" "$@"
+    # Exec the binary ourselves: swift run drops DYLD_LIBRARY_PATH.
+    exec "$("$SWIFT" build --show-bin-path "$@")/$product"
+    ;;
+  *)
+    exec "$SWIFT" "$command" -j 2 "$@"
+    ;;
+esac
