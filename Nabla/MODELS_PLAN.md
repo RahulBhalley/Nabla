@@ -95,7 +95,7 @@ structure cannot be generated from the weights. Instead:
   and is never stored by us.
 - A `nabla` command: `pull`, `run`, `inspect`.
 
-### 6. GGUF reading and quantized inference
+### 6. GGUF reading and quantized inference (written 2027-01-02, llama.cpp comparison still to run)
 
 - Version 3: metadata, tensor table, 32-byte default alignment.
 - F32, F16, BF16 first, then Q8_0, Q4_0, Q4_K_M with GPU kernels that stay quantized in memory.

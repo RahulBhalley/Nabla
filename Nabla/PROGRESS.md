@@ -606,3 +606,15 @@ not called `nabla`, since that clashes with the library's name on a Mac's file s
   a download killed partway continued and gave the right SHA-256; `inspect` read 290 tensor
   descriptions without the weights.
 
+## 2027-01-02: GGUF, first half
+
+Step 6 of [MODELS_PLAN.md](MODELS_PLAN.md): a GGUF reader, quantized weights with their own GPU
+kernel, `GGUFLanguageModel`, and reading Ollama's folder. The block formats follow llama.cpp's
+source.
+
+- Tested with GGUF files that the tests write: each format gives the same products on GPU and CPU
+  as its decoded numbers, and a tiny model matches its safetensors twin.
+- 3,000 randomly damaged files were refused or read without a crash.
+- **Not done:** nothing has been compared with llama.cpp or run on a published GGUF file, so the
+  decoding of real `Q4_K` and `Q6_K` data is unconfirmed, and speed is unmeasured.
+

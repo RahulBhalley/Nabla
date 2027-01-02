@@ -427,6 +427,28 @@ scripts/swiftw run -c release nabla-cli pull Qwen/Qwen2.5-0.5B-Instruct
 scripts/swiftw run -c release nabla-cli run Qwen/Qwen2.5-0.5B-Instruct --repetition-penalty 1.1
 ```
 
+## GGUF and quantized models
+
+The single-file format of llama.cpp and Ollama, for Llama and Qwen2 style models. Weights stay
+as stored and are decoded as they are multiplied: `F32`, `F16`, `BF16`, `Q8_0`, `Q4_0`, `Q4_K`
+and `Q6_K` (so `Q4_K_M` files), on the GPU or the CPU. **Not yet compared with llama.cpp.**
+
+```swift
+let model = try GGUFLanguageModel(contentsOf: file)
+let model = try GGUFLanguageModel(contentsOf: Ollama.modelFile("smollm2:135m"))   // read only
+let answer = try model.generate("Why is the sky blue?")
+```
+
+| API | Meaning |
+|---|---|
+| `GGUFFile(contentsOf:)` | Settings and tensors of any GGUF file, version 2 or 3 |
+| `GGUFLanguageModel` | Generates like `LanguageModel` (both are `TextGenerator`s) |
+| `QuantizedWeight` | One quantized matrix: `rows(_:)` decodes, `multiply(_:)` uses it |
+| `Ollama.modelFile(_:)` | The file of a model Ollama has downloaded |
+| `Tokenizer(gguf:)` | The byte-level tokenizer inside the file |
+
+`nabla-cli run` and `inspect` also take a `.gguf` file or `ollama:<name>`.
+
 ## Not there yet
 
 `Float16` training layers and mixed precision training, saving dropout and data loader positions. [NN.md](NN.md) lists the parts of `torch.nn` that are not provided.

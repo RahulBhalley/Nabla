@@ -95,10 +95,19 @@ public struct ModelConfiguration: Sendable, Equatable {
   }
 }
 
+/// What it takes to write text: the scores of the next token, and a tokenizer. Everything else,
+/// from sampling to chat, follows from these.
+public protocol TextGenerator {
+  var configuration: ModelConfiguration { get }
+  var tokenizer: Tokenizer? { get }
+  func newCaches() -> [KeyValueCache]
+  func logits(_ ids: [Int32], caches: inout [KeyValueCache]) throws -> Tensor<Float>
+}
+
 /// A Llama-style model with its tokenizer, ready to generate.
 ///
 /// `Weight` is how its weights are held. `LanguageModel` uses `Float16`, half the memory.
-public struct CausalLanguageModel<Weight: FloatingElement> {
+public struct CausalLanguageModel<Weight: FloatingElement>: TextGenerator {
   public let configuration: ModelConfiguration
   public let tokenizer: Tokenizer?
   private var embedding: Tensor<Weight>
@@ -215,7 +224,9 @@ public struct CausalLanguageModel<Weight: FloatingElement> {
     return norm(x.slice(ids.count - 1..<ids.count, axis: 1)).times(head)
       .reshaped(to: [configuration.vocabularySize])
   }
+}
 
+extension TextGenerator {
   /// The tokens that follow `prompt`, up to an end of text token, which is not returned.
   /// `onToken` sees each as it is chosen and can stop by returning false.
   ///

@@ -4,6 +4,9 @@ import Nabla
 // Fetch, look at and talk to published Llama and Qwen2 style models.
 //
 //   scripts/swiftw run -c release nabla-cli pull <model>
+//
+// <model> can also be a .gguf file, or ollama:<name> for one that Ollama already has.
+//
 //   scripts/swiftw run -c release nabla-cli inspect <model> [--tensors]
 //   scripts/swiftw run -c release nabla-cli run <model> [question] [--temperature 0.7]
 //       [--max-tokens 256] [--repetition-penalty 1.1] [--system "..."] [--stats]
@@ -51,7 +54,8 @@ let usage = """
          nabla-cli inspect <model> [--revision r] [--tensors]
          nabla-cli run <model> [question] [--temperature t] [--max-tokens n]
                        [--repetition-penalty p] [--system s] [--stats]
-  <model> is a name such as Qwen/Qwen2.5-0.5B-Instruct, or a folder.
+  <model> is a name such as Qwen/Qwen2.5-0.5B-Instruct, a folder, a .gguf file,
+  or ollama:<name>.
   """
 guard arguments.count >= 2, ["pull", "inspect", "run"].contains(arguments[0]) else { fail(usage) }
 let (command, source) = (arguments[0], arguments[1])
@@ -91,6 +95,33 @@ func fetched() async throws -> URL {
     }
   }
   return folder
+}
+
+/// The GGUF file that was named, if one was.
+func ggufFile() throws -> URL? {
+  if source.hasPrefix("ollama:") { return try Ollama.modelFile(String(source.dropFirst(7))) }
+  return source.hasSuffix(".gguf") ? URL(fileURLWithPath: source) : nil
+}
+
+func inspect(gguf url: URL) throws {
+  let file = try GGUFFile(contentsOf: url)
+  let tensors = file.tensors.values
+  let parameters = tensors.reduce(0) { $0 + $1.shape.reduce(1, *) }
+  let bytes = tensors.reduce(0) { $0 + Int64($1.data.count) }
+  let types = Set(tensors.map(\.typeName)).sorted().joined(separator: ", ")
+  print("\(file.metadata["general.architecture"]?.text ?? "unnamed") model in \(url.path)")
+  print("\(tensors.count) tensors, \(parameters) parameters, stored as \(types), \(megabytes(bytes))")
+  do {
+    _ = try GGUFLanguageModel(file)
+    print("supported: yes")
+  } catch {
+    print("supported: no. \(error)")
+  }
+  if showTensors {
+    for t in tensors.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
+      print("  \(t.name) \(t.typeName) \(t.shape)")
+    }
+  }
 }
 
 /// The configuration, the tensors and what they take, without downloading the weights.
@@ -135,19 +166,25 @@ func inspect() async throws {
 }
 
 do {
+  let gguf = try ggufFile()
   if command == "inspect" {
-    try await inspect()
+    if let gguf { try inspect(gguf: gguf) } else { try await inspect() }
     exit(0)
   }
-  let folder = try await fetched()
+  if gguf != nil && command == "pull" { fail("only models on the Hub can be pulled") }
+  let folder = try await gguf == nil ? fetched() : URL(fileURLWithPath: "/")
   if command == "pull" {
     print(folder.path)
     exit(0)
   }
   let clock = ContinuousClock()
-  var loaded: LanguageModel!
+  var loaded: (any TextGenerator)!
   let loading = try clock.measure {
-    loaded = try LanguageModel(directory: folder)
+    if let gguf {
+      loaded = try GGUFLanguageModel(contentsOf: gguf)
+    } else {
+      loaded = try LanguageModel(directory: folder)
+    }
   }
   let model = loaded!
   guard let tokenizer = model.tokenizer else { fail(LanguageModelError.noTokenizer.description) }
