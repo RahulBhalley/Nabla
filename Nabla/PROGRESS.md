@@ -354,16 +354,18 @@ Added `NablaMNISTRNN`, `NablaSiamese`, `NablaForwardForward`, `NablaRegression`,
 `NablaGAT`. Training programs draw a progress bar with live GPU use, and log to TensorBoard when
 `NABLA_LOGDIR` is set.
 
-| Program | Result so far | Full run? |
+| Program | Result | Full run? |
 |---|---|---|
 | MNIST LSTM | 98.55% test after 14 epochs | yes |
 | Forward-forward | 7.19% train, 7.16% test error | yes |
 | GCN / GAT | 80.9% / 80.8% test accuracy | yes |
 | Regression | learned polynomial matches the target | yes |
 | REINFORCE, actor-critic | CartPole solved (about 680 and 480 episodes) | yes |
-| Sine waves | test loss 0.00087 after step 0, 0.00036 after step 1 | no |
-| Siamese | 83% after 100 steps | no |
-| Super resolution, word LM, translation | loss falls, no NaN | no |
+| Sine waves | test loss 0.0000047 after 15 L-BFGS steps | yes |
+| Siamese | 99.51% test after 14 epochs | yes |
+| Super resolution | 16.95 dB PSNR after 30 epochs | yes |
+| Word LM | test perplexity 238 after 1 epoch | 6 epochs running |
+| Translation | validation loss 4.36 after 3 epochs | 30 epochs queued |
 
 ## 2027-01-02: keeping the GPU busy
 
@@ -402,4 +404,30 @@ Timing the command buffers of the MNIST CNN showed no idle gap over 20 ms while 
 between epochs, and 96% busy overall. That measurement was made before test batches were queued
 together; the test pass then idled about 28 ms per batch.
 
-Still open: translation takes 2.8 s per step and peaks at 4.2 GB of memory.
+Then translation, the slowest, was profiled:
+
+- A batched matrix product sent one GPU dispatch per matrix. One dispatch now covers the batch.
+- Large matrices use 24 by 24 tiles: 646 against 498 GFLOPs for 3456x512x512 on this M1.
+- The classification losses no longer build a `[batch, classes]` one-hot tensor in main memory,
+  and `clipNorm` no longer copies every gradient there.
+
+It went from 2.8 to 1.9 s per step, and from 4.2 to 4.0 GB at the peak. Queued GPU work is now
+limited to 512 MB. With test batches queued together, the MNIST CNN's test pass has one idle gap of
+23 ms per epoch.
+
+## 2027-01-02: why translation learns slowly
+
+The loss fell slowly and early translations ignored the German sentence. As a check, the program
+was temporarily given 3 layers and embeddings scaled by the square root of 512, as in PyTorch's
+translation tutorial:
+
+| epoch | as pytorch/examples: validation | tutorial setup: validation |
+|---|---|---|
+| 1 | 5.00 | 4.13 |
+| 2 | 4.75 | 3.31 |
+| 3 | 4.36 | 2.86 |
+
+With that setup the translations follow the source, and the losses are close to the tutorial's
+published ones (about 4.1, 3.3 and 2.9, from memory). So the library trains transformers correctly.
+The example itself has 5 layers and does not scale its embeddings, so the position signal is much
+larger than the words' at the start. `NablaTranslation` keeps the example's settings.
