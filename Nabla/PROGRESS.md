@@ -506,3 +506,27 @@ The first version wrote 14 tokens per second. What was slow:
 The product with all 49152 tokens' weights became slower with the new kernel, 2.1 against 1.0 ms,
 and is a thing to improve.
 
+## 2027-01-02: tokenizers
+
+Step 3 of [MODELS_PLAN.md](MODELS_PLAN.md): byte-level BPE read from `tokenizer.json`, added
+tokens, ChatML and streaming decoding. Compared with `transformers` 4.57.6 by
+`scripts/tokenizer_fixtures.py`, on hand written cases, random text and prose:
+
+| tokenizer | texts | ids | differing | load | encoding |
+|---|---|---|---|---|---|
+| SmolLM2-135M-Instruct | 4437 | 272382 | 0 | 0.3 to 0.4 s | about 1.2 million ids a second |
+| Qwen2.5-0.5B-Instruct | 4437 | 257321 | 0 | 1.2 to 1.9 s | |
+| GPT-2 | 4437 | 269387 | 0 | 0.3 s | |
+
+Two more random sets of 12437 texts also matched.
+
+Qwen normalizes text to NFC, and matching that took three attempts:
+
+- Hugging Face's tables are those of Unicode 9, so marks added since are not reordered.
+- Foundation's NFC does not reorder what some characters decompose into, such as Tibetan U+0F73.
+- Asking Foundation to join a pair fails for characters composed in two stages, such as Korean
+  syllables.
+
+Nabla now uses only Foundation's decomposition. The result was checked against Hugging Face's
+normalizer on 4,448,248 strings built from every code point: none differ.
+

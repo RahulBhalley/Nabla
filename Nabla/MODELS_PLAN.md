@@ -74,7 +74,7 @@ structure cannot be generated from the weights. Instead:
   becomes 2 GB and image models do not fit.
 - Done when: each block matches PyTorch within 1e-5.
 
-### 3. Tokenizers
+### 3. Tokenizers (done 2027-01-02)
 
 - Byte-level BPE from `tokenizer.json` (SmolLM2, Qwen, GPT-2), with special tokens and the ChatML
   template. SentencePiece-style and CLIP tokenizers later.

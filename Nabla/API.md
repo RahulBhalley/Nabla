@@ -357,6 +357,29 @@ let token = Sampler(temperature: 0.8, topK: 50, topP: 0.95)(logits, using: &gene
 
 Gradients reach the inputs of these blocks, not their weights.
 
+## Tokenizers
+
+Byte-level BPE from a model's `tokenizer.json`, checked against Hugging Face for SmolLM2, Qwen2.5
+and GPT-2.
+
+```swift
+let tokenizer = try Tokenizer(directory: folder)   // tokenizer.json and tokenizer_config.json
+let prompt = try tokenizer.chatText([.user("Why is the sky blue?")])
+let ids = tokenizer.encode(prompt)
+var reply = StreamingDecoder(tokenizer)
+print(reply.add(next), terminator: "")             // whole characters only
+```
+
+| API | Meaning |
+|---|---|
+| `encode(_:)`, `decode(_:skipSpecialTokens:)` | Text to ids and back |
+| `chatText(_:addGenerationPrompt:)` | A ChatML conversation, with the model's default system message |
+| `endOfText`, `startOfText`, `id(of:)`, `count` | Special tokens and size |
+| `StreamingDecoder` | Decodes one id at a time |
+
+A file that asks for anything else, such as a SentencePiece model, another normalizer or a
+start-of-text template, is refused. Tool calls in chat templates are not covered.
+
 ## Not there yet
 
 `Float16` training layers and mixed precision training, saving dropout and data loader positions. [NN.md](NN.md) lists the parts of `torch.nn` that are not provided.
