@@ -380,6 +380,32 @@ print(reply.add(next), terminator: "")             // whole characters only
 A file that asks for anything else, such as a SentencePiece model, another normalizer or a
 start-of-text template, is refused. Tool calls in chat templates are not covered.
 
+## Language models
+
+A Llama or Qwen2 style model, loaded from a folder laid out as on Hugging Face (`config.json`,
+safetensors weights, tokenizer files).
+
+```swift
+let model = try LanguageModel(directory: folder)            // Float16 weights
+let answer = try model.generate("Why is the sky blue?") { print($0, terminator: "") }
+```
+
+| API | Meaning |
+|---|---|
+| `generate(_:)`, `reply(to:)` | Answer a question, or a conversation of `ChatMessage`s |
+| `complete(_:)` | Continue a text without the chat form |
+| `generate(tokens:)` | Ids in, ids out; `onToken` can stop it |
+| `logits(_:caches:)`, `newCaches()` | The scores of the next token |
+| `maxTokens`, `sampler`, `seed` | Length, and how each token is chosen (greedy unless told) |
+| `CausalLanguageModel<Float>` | The same with `Float` weights, twice the memory |
+
+A setting in `config.json` that would change the result and is not reproduced (another model type,
+rotary scaling, a sliding window) is refused. The model can only be run, not yet trained.
+
+```bash
+scripts/swiftw run -c release NablaChat <model folder> --stats
+```
+
 ## Not there yet
 
 `Float16` training layers and mixed precision training, saving dropout and data loader positions. [NN.md](NN.md) lists the parts of `torch.nn` that are not provided.

@@ -99,3 +99,48 @@ private func tile<T: BinaryFloatingPoint & SIMDScalar>(
   add(s20, to: out + 2 * columns); add(s21, to: out + 2 * columns + 8)
   add(s30, to: out + 3 * columns); add(s31, to: out + 3 * columns + 8)
 }
+
+/// `[rows, inner]` times `[inner, columns]` held in `Float16`, with sums in `Float`. The weight is
+/// converted as it is read: a converted copy of a model's weights would be twice their size and
+/// take longer to make than the product.
+func halfWeightProduct(
+  _ left: [Float], _ weight: [Float16], rows: Int, inner: Int, columns: Int
+) -> [Float] {
+  precondition(left.count == rows * inner && weight.count == inner * columns)
+  var result = [Float](repeating: 0, count: rows * columns)
+  if result.isEmpty { return result }
+  // Each group of columns is independent, so the groups run on all cores.
+  let groups = rows * inner * columns < 100_000 ? 1 : Swift.min(16, Swift.max(1, columns / 16))
+  left.withUnsafeBufferPointer { a in
+    weight.withUnsafeBufferPointer { w in
+      result.withUnsafeMutableBufferPointer { c in
+        nonisolated(unsafe) let (a, w, c) = (a.baseAddress!, w.baseAddress!, c.baseAddress!)
+        @Sendable func body(_ group: Int) {
+          let end = columns * (group + 1) / groups
+          for row in 0..<rows {
+            let out = c + row * columns
+            for k in 0..<inner {
+              let x = a[row * inner + k]
+              let line = w + k * columns
+              var j = columns * group / groups
+              while j + 16 <= end {
+                let half = UnsafeRawPointer(line + j).loadUnaligned(as: SIMD16<Float16>.self)
+                let sum = UnsafeRawPointer(out + j).loadUnaligned(as: SIMD16<Float>.self)
+                UnsafeMutableRawPointer(out + j).storeBytes(
+                  of: sum + SIMD16<Float>(half) * x, as: SIMD16<Float>.self)
+                j += 16
+              }
+              while j < end {
+                out[j] += x * Float(line[j])
+                j += 1
+              }
+            }
+          }
+        }
+        if groups == 1 { body(0) } else { DispatchQueue.concurrentPerform(iterations: groups, execute: body) }
+      }
+    }
+  }
+  return result
+}
+

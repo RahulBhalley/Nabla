@@ -17,10 +17,13 @@ extension Tensor where Element == Float {
     let result: Tensor
     if let full = weight as? Tensor<Float> {
       result = matmul(flat, full)
-    } else if let half = weight as? Tensor<Float16>,
-      let product = Tensor.gpuMatmul(flat, halfWeights: half)
-    {
-      result = product
+    } else if let half = weight as? Tensor<Float16> {
+      result =
+        Tensor.gpuMatmul(flat, halfWeights: half)
+        ?? Tensor(
+          shape: [rows, weight.shape[1]],
+          values: halfWeightProduct(
+            flat.values, half.values, rows: rows, inner: weight.shape[0], columns: weight.shape[1]))
     } else {
       result = matmul(flat, weight.cast(to: Float.self))
     }

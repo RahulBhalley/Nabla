@@ -108,16 +108,28 @@ public struct SafeTensor: Sendable, Equatable {
     {
       return Tensor(shape: shape, values: elements(Element.self))
     }
+    // The conversions that published models need name their types, which keeps them fast when
+    // this is called for a type the compiler has not specialized.
+    if dtype == .bf16 {
+      // A BF16 is the upper half of a Float. Float16 has more bits of precision, so the only
+      // loss there is beyond its range.
+      let bits = elements(UInt16.self)
+      if Element.self == Float16.self {
+        // The same type by the test above. A checked cast would look at every element.
+        return Tensor(shape: shape, values: unsafeBitCast(narrow(bits), to: [Element].self))
+      }
+      let floats = widen(bits)
+      if Element.self == Float.self {
+        return Tensor(shape: shape, values: unsafeBitCast(floats, to: [Element].self))
+      }
+      return Tensor(shape: shape, values: floats.map { Element($0) })
+    }
     switch dtype {
     case .f32: return Tensor(shape: shape, values: elements(Float.self).map { Element($0) })
     case .f64: return Tensor(shape: shape, values: elements(Double.self).map { Element($0) })
     case .f16:
       let floats = elements(Float16.self).map { Float($0) }
-      return Tensor(shape: shape, values: floats as? [Element] ?? floats.map { Element($0) })
-    case .bf16:
-      // A BF16 is the upper half of a Float.
-      let floats = elements(UInt16.self).map { Float(bitPattern: UInt32($0) << 16) }
-      return Tensor(shape: shape, values: floats as? [Element] ?? floats.map { Element($0) })
+      return Tensor(shape: shape, values: floats.map { Element($0) })
     default: throw SafeTensorsError.wrongType(name: name, type: dtype.rawValue)
     }
   }
@@ -376,4 +388,12 @@ public struct SafeTensors: Sendable {
       options: [.prettyPrinted, .sortedKeys]
     ).write(to: index, options: .atomic)
   }
+}
+
+private func widen(_ bits: [UInt16]) -> [Float] {
+  bits.map { Float(bitPattern: UInt32($0) << 16) }
+}
+
+private func narrow(_ bits: [UInt16]) -> [Float16] {
+  bits.map { Float16(Float(bitPattern: UInt32($0) << 16)) }
 }

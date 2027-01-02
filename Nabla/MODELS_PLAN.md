@@ -81,7 +81,7 @@ structure cannot be generated from the weights. Instead:
 - Done when: token ids equal Hugging Face's on a test set with emoji, code, many scripts, long and
   empty text.
 
-### 4. First LLM
+### 4. First LLM (SmolLM2 done 2027-01-02, Qwen2.5 still to run)
 
 - SmolLM2-135M-Instruct (269 MB), then Qwen2.5-0.5B-Instruct (988 MB).
 - `LanguageModel` with `load(directory:)`, `generate` and token streaming.

@@ -52,10 +52,12 @@ extension Tensor where Element: FloatingElement {
     if let result = gpuConverted(to: type) { return result }
     let values = self.values
     let converted: [Other]
-    if let values = values as? [Float], Other.self == Float16.self {
-      converted = halves(values) as! [Other]
-    } else if let values = values as? [Float16], Other.self == Float.self {
-      converted = floats(values) as! [Other]
+    // The types are tested first: casting an array checks every element, which is far slower
+    // than converting it.
+    if Element.self == Float.self && Other.self == Float16.self {
+      converted = unsafeBitCast(halves(unsafeBitCast(values, to: [Float].self)), to: [Other].self)
+    } else if Element.self == Float16.self && Other.self == Float.self {
+      converted = unsafeBitCast(floats(unsafeBitCast(values, to: [Float16].self)), to: [Other].self)
     } else {
       converted = values.map { Other($0) }
     }

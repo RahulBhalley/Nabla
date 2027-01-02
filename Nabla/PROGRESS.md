@@ -530,3 +530,39 @@ Qwen normalizes text to NFC, and matching that took three attempts:
 Nabla now uses only Foundation's decomposition. The result was checked against Hugging Face's
 normalizer on 4,448,248 strings built from every code point: none differ.
 
+## 2027-01-02: the first language model
+
+Step 4 of [MODELS_PLAN.md](MODELS_PLAN.md), the SmolLM2-135M-Instruct half: `LanguageModel` loads
+the published folder and generates. Compared with `transformers` 4.57.6 by
+`scripts/model_fixtures.py`:
+
+- SmolLM2, five prompts up to 701 tokens: scores within 0.0002, and all 386 greedy tokens (up to
+  where each reply ends) identical, with `Float` and with `Float16` weights.
+- Tiny random Llama and Qwen2 models, with biases and split weight files: identical with `Float`.
+  With `Float16` the Qwen2 one parts ways after a while, since its random weights are rounded.
+
+What it says, running on an M1 with 16 GB:
+
+> **What is the capital of France?** The capital of France is Paris.
+>
+> **Write a short poem about the sea.** (temperature 0.7) In the deep blue abyss, where the stars
+> shine bright, / A silence holds sway, a stillness that whispers secrets, ...
+
+It is a very small model: told "My name is Sam", then asked "What is my name?", it answers that its
+name is Maya. `transformers` gives the same reply word for word.
+
+| 200 token reply | tokens a second |
+|---|---|
+| Nabla, GPU | 60 |
+| Nabla, CPU | 20 |
+| `transformers`, CPU, `float32` | 41 |
+| `transformers`, MPS, `float16` | 16 |
+
+Nabla loads the model in 0.7 s and uses about 700 MB at its peak.
+
+Two slow spots were found and fixed:
+
+- Loading took 8.6 s, because casting an array to a generic element type checks every element.
+- On the CPU a token took 4 s, because every product with a `Float16` weight first converted the
+  whole weight. The CPU now multiplies from `Float16` directly.
+
