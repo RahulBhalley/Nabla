@@ -32,37 +32,41 @@ private let shaderSource = """
     return piece;
   }
 
+  // The grid's depth is the batch, so that a whole batch of small products runs at once.
   kernel void matrix_product(
-      device const element* a [[buffer(0)]],
-      device const element* b [[buffer(1)]],
-      device element* c [[buffer(2)]],
+      device const element* all_a [[buffer(0)]],
+      device const element* all_b [[buffer(1)]],
+      device element* all_c [[buffer(2)]],
       constant Shape& shape [[buffer(3)]],
-      uint2 group [[threadgroup_position_in_grid]],
+      uint3 group [[threadgroup_position_in_grid]],
       uint thread_index [[thread_index_in_threadgroup]]) {
+    device const element* a = all_a + ulong(group.z) * shape.rows * shape.inner;
+    device const element* b = all_b + ulong(group.z) * shape.inner * shape.columns;
+    device element* c = all_c + ulong(group.z) * shape.rows * shape.columns;
     threadgroup float staging[64];
-    const uint first_row = group.y * 16;
-    const uint first_column = group.x * 16;
-    simdgroup_float8x8 sum[2][2];
-    for (uint y = 0; y < 2; y++)
-      for (uint x = 0; x < 2; x++)
+    const uint first_row = group.y * 8 * TILE;
+    const uint first_column = group.x * 8 * TILE;
+    simdgroup_float8x8 sum[TILE][TILE];
+    for (uint y = 0; y < TILE; y++)
+      for (uint x = 0; x < TILE; x++)
         sum[y][x] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
 
     for (uint k = 0; k < shape.inner; k += 8) {
-      simdgroup_float8x8 left[2];
-      simdgroup_float8x8 right[2];
-      for (uint i = 0; i < 2; i++) {
+      simdgroup_float8x8 left[TILE];
+      simdgroup_float8x8 right[TILE];
+      for (uint i = 0; i < TILE; i++) {
         left[i] = load_piece(
             a, shape.rows, shape.inner, first_row + 8 * i, k, staging, thread_index);
         right[i] = load_piece(
             b, shape.inner, shape.columns, k, first_column + 8 * i, staging, thread_index);
       }
-      for (uint y = 0; y < 2; y++)
-        for (uint x = 0; x < 2; x++)
+      for (uint y = 0; y < TILE; y++)
+        for (uint x = 0; x < TILE; x++)
           simdgroup_multiply_accumulate(sum[y][x], left[y], right[x], sum[y][x]);
     }
 
-    for (uint y = 0; y < 2; y++) {
-      for (uint x = 0; x < 2; x++) {
+    for (uint y = 0; y < TILE; y++) {
+      for (uint x = 0; x < TILE; x++) {
         const uint row = first_row + 8 * y;
         const uint column = first_column + 8 * x;
   #if !HALF
@@ -222,6 +226,15 @@ private let elementwiseSource = """
     out[i] = x[rows[i / p[0]] * p[0] + i % p[0]];
   }
 
+  // Puts element `row` in column columns[row] of zeros. p: row width.
+  kernel void unpick(
+      device const element* x [[buffer(0)]], device const uint* columns [[buffer(1)]],
+      device element* out [[buffer(2)]], constant uint* p [[buffer(3)]],
+      uint i [[thread_position_in_grid]]) {
+    const uint row = i / p[0];
+    out[i] = columns[row] == i % p[0] ? x[row] : element(0);
+  }
+
   // The reverse of row selection: each row adds up the places it was copied to, listed in
   // positions[starts[row] ..< starts[row + 1]], so no atomics are needed. p: row width, and 1 to
   // keep the largest value instead of adding.
@@ -323,7 +336,7 @@ private let elementwiseSource = """
 
 enum MetalKernel: String, CaseIterable {
   case unary, binary, strided, reduce, patches, unpatches, gather, convert, join, place, take, untake
-  case dropoutMask
+  case dropoutMask, unpick
 }
 
 /// One serial queue of GPU work. Dispatches are collected into a command buffer and run in
@@ -346,7 +359,8 @@ final class MetalBackend: @unchecked Sendable {
   private let queue: MTLCommandQueue
   // Indexed by whether the elements are Float16.
   private var pipelines: [Bool: [MetalKernel: MTLComputePipelineState]] = [:]
-  private var matrixPipelines: [Bool: MTLComputePipelineState] = [:]
+  /// By tile size in 8x8 blocks: 3 is faster for large matrices, 2 for small ones.
+  private var matrixPipelines: [Bool: [Int: MTLComputePipelineState]] = [:]
 
   // Guarded by `lock`.
   private let lock = NSLock()
@@ -379,8 +393,11 @@ final class MetalBackend: @unchecked Sendable {
           half
           ? "#define HALF 1\ntypedef half element;\ntypedef float other;\n"
           : "#define HALF 0\ntypedef float element;\ntypedef half other;\n"
-        let matrix = try device.makeLibrary(source: types + shaderSource, options: options)
-        matrixPipelines[half] = try pipeline(matrix, "matrix_product")
+        for tile in [2, 3] {
+          let matrix = try device.makeLibrary(
+            source: "#define TILE \(tile)\n" + types + shaderSource, options: options)
+          matrixPipelines[half, default: [:]][tile] = try pipeline(matrix, "matrix_product")
+        }
         let elementwise = try device.makeLibrary(source: types + elementwiseSource, options: options)
         pipelines[half] = try Dictionary(
           uniqueKeysWithValues: MetalKernel.allCases.map {
@@ -391,7 +408,8 @@ final class MetalBackend: @unchecked Sendable {
       preconditionFailure("our Metal shaders failed to compile: \(error)")
     }
     // The matrix kernel assumes 32 wide SIMD groups, which Apple GPUs have.
-    guard matrixPipelines.values.allSatisfy({ $0.threadExecutionWidth == 32 }) else { return nil }
+    guard matrixPipelines.values.flatMap(\.values).allSatisfy({ $0.threadExecutionWidth == 32 })
+    else { return nil }
     self.device = device
     self.queue = queue
   }
@@ -455,17 +473,18 @@ final class MetalBackend: @unchecked Sendable {
   ) -> Storage<Element>.Resident {
     let stride = MemoryLayout<Element>.stride
     return encode(outputBytes: batches * rows * columns * stride) { encoder, output in
-      encoder.setComputePipelineState(matrixPipelines[stride == 2]!)
+      let tile = rows >= 64 && columns >= 64 ? 3 : 2
+      encoder.setComputePipelineState(matrixPipelines[stride == 2]![tile]!)
       var shape = (UInt32(rows), UInt32(inner), UInt32(columns))
       encoder.setBytes(&shape, length: 12, index: 3)
-      let grid = MTLSize(width: (columns + 15) / 16, height: (rows + 15) / 16, depth: 1)
+      let grid = MTLSize(
+        width: (columns + 8 * tile - 1) / (8 * tile), height: (rows + 8 * tile - 1) / (8 * tile),
+        depth: batches)
       let group = MTLSize(width: 32, height: 1, depth: 1)
-      for batch in 0..<batches {
-        encoder.setBuffer(a, offset: batch * rows * inner * stride, index: 0)
-        encoder.setBuffer(b, offset: batch * inner * columns * stride, index: 1)
-        encoder.setBuffer(output, offset: batch * rows * columns * stride, index: 2)
-        encoder.dispatchThreadgroups(grid, threadsPerThreadgroup: group)
-      }
+      encoder.setBuffer(a, offset: 0, index: 0)
+      encoder.setBuffer(b, offset: 0, index: 1)
+      encoder.setBuffer(output, offset: 0, index: 2)
+      encoder.dispatchThreadgroups(grid, threadsPerThreadgroup: group)
     }
   }
 

@@ -114,14 +114,35 @@ public func nllLoss<E: FloatingElement>(
   _ logProbabilities: Tensor<E>, labels: Tensor<Int32>, weight: Tensor<E>? = nil,
   ignoreIndex: Int32 = -100, reduction: Reduction = .mean
 ) -> Tensor<E> {
-  let targets: Tensor<E> = withoutDerivative(
-    at: weightedTargets(logProbabilities.shape, labels, weight, ignoreIndex))
-  let perExample = -(logProbabilities * targets).sum(axes: [1])
+  let (columns, weights): ([Int32], Tensor<E>) = withoutDerivative(
+    at: pickedTargets(logProbabilities.shape, labels, weight, ignoreIndex))
+  let perExample = -(logProbabilities.picked(columns) * weights)
   if reduction == .mean {
-    let total: Tensor<E> = withoutDerivative(at: targets.sum())
+    let total: Tensor<E> = withoutDerivative(at: weights.sum())
     return perExample.sum() / total
   }
   return perExample.reduced(reduction)
+}
+
+/// The column to pick in each row, -1 for an ignored one, and the weight of each row. Unlike
+/// `weightedTargets`, this is one number per row, however many classes there are.
+private func pickedTargets<E: FloatingElement>(
+  _ shape: [Int], _ labels: Tensor<Int32>, _ weight: Tensor<E>?, _ ignoreIndex: Int32
+) -> ([Int32], Tensor<E>) {
+  precondition(
+    shape.count == 2 && labels.shape == [shape[0]],
+    "\(shape) needs labels of shape [batch], got \(labels.shape)")
+  let classes = shape[1]
+  if let weight { precondition(weight.shape == [classes], "need one weight per class") }
+  let classWeights = weight?.values
+  var columns = [Int32](repeating: -1, count: shape[0])
+  var weights = [E](repeating: 0, count: shape[0])
+  for (row, label) in labels.values.enumerated() where label != ignoreIndex {
+    precondition(label >= 0 && label < classes, "label \(label) is outside 0..<\(classes)")
+    columns[row] = label
+    weights[row] = classWeights?[Int(label)] ?? 1
+  }
+  return (columns, Tensor(shape: [shape[0]], values: weights))
 }
 
 /// One row per example with the class weight at the label, or zeros if it is ignored.
@@ -150,9 +171,9 @@ public func crossEntropyLoss<E: FloatingElement>(
   ignoreIndex: Int32 = -100, labelSmoothing: E = 0, reduction: Reduction = .mean
 ) -> Tensor<E> {
   let logProbabilities = logits.logSoftmax()
-  let hard: Tensor<E> = withoutDerivative(
-    at: weightedTargets(logits.shape, labels, weight, ignoreIndex))
-  var perExample = -(logProbabilities * hard).sum(axes: [1])
+  let (columns, weights): ([Int32], Tensor<E>) = withoutDerivative(
+    at: pickedTargets(logits.shape, labels, weight, ignoreIndex))
+  var perExample = -(logProbabilities.picked(columns) * weights)
   if labelSmoothing != 0 {
     let spread: Tensor<E> = withoutDerivative(
       at: smoothingTargets(logits.shape, labels, weight, ignoreIndex))
@@ -160,7 +181,7 @@ public func crossEntropyLoss<E: FloatingElement>(
     perExample = perExample * (1 - labelSmoothing) + even * labelSmoothing
   }
   if reduction == .mean {
-    let total: Tensor<E> = withoutDerivative(at: hard.sum())
+    let total: Tensor<E> = withoutDerivative(at: weights.sum())
     return perExample.sum() / total
   }
   return perExample.reduced(reduction)

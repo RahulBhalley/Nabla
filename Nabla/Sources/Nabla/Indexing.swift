@@ -83,6 +83,38 @@ extension Tensor where Element: FloatingElement {
   }
 }
 
+extension Tensor where Element: FloatingElement {
+  /// Column `labels[row]` of each row of `[rows, classes]`, or 0 where the label is negative.
+  @differentiable(reverse, wrt: self)
+  public func picked(_ labels: [Int32]) -> Tensor {
+    precondition(
+      rank == 2 && labels.count == shape[0], "\(shape) needs one label per row, got \(labels.count)")
+    let classes = shape[1]
+    precondition(labels.allSatisfy { $0 < classes }, "a label is outside 0..<\(classes)")
+    let places = labels.enumerated().map { row, label in
+      label < 0 ? -1 : row * classes + Int(label)
+    }
+    if let result = gpuPicked(places) { return result }
+    let values = self.values
+    return Tensor(shape: [labels.count], values: places.map { $0 < 0 ? 0 : values[$0] })
+  }
+
+  @derivative(of: picked, wrt: self)
+  @usableFromInline
+  func vjpPicked(_ labels: [Int32]) -> (value: Tensor, pullback: (Tensor) -> Tensor) {
+    let full = shape
+    return (picked(labels), { v in
+      let v = v.expanded(to: [labels.count])
+      if let result = v.gpuUnpicked(labels, into: full) { return result }
+      var result = [Element](repeating: 0, count: elementCount(full))
+      for (row, (value, label)) in zip(v.values, labels).enumerated() where label >= 0 {
+        result[row * full[1] + Int(label)] = value
+      }
+      return Tensor(shape: full, values: result)
+    })
+  }
+}
+
 /// A `[labels.count, classes]` tensor with a 1 at each label.
 public func oneHot<Element: FloatingElement>(_ labels: Tensor<Int32>, classes: Int) -> Tensor<Element> {
   precondition(labels.rank == 1, "labels must be rank 1, got \(labels.shape)")

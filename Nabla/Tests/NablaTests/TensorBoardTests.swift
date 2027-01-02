@@ -81,3 +81,42 @@ import Testing
     #expect(gpu[2].suffix(30).allSatisfy { $0 == -.infinity })
   }
 }
+
+@Suite struct PickedTests {
+  @Test func matchesAcrossDevicesAndSkipsNegativeLabels() {
+    var generator = SeededGenerator(seed: 7)
+    let logits = Tensor<Float>.randomNormal([300, 70], using: &generator)
+    var labels = (0..<300).map { _ in Int32.random(in: 0..<70, using: &generator) }
+    labels[5] = -1
+    let weights = Tensor<Float>.randomNormal([300], using: &generator)
+    func run(_ device: Device) -> [[Float]] {
+      Compute.$device.withValue(device) {
+        let (values, back) = valueWithPullback(at: logits) { $0.picked(labels) }
+        return [values.values, back(weights).values]
+      }
+    }
+    let (cpu, gpu) = (run(.cpu), run(.gpu))
+    #expect(cpu == gpu)
+    #expect(cpu[0][5] == 0)
+    #expect(cpu[0][0] == logits.values[Int(labels[0])])
+    #expect(cpu[1].filter { $0 != 0 }.count == 299)
+  }
+}
+
+@Suite struct MatrixTileTests {
+  // Shapes on both sides of the switch between tile sizes, with edges and batches.
+  @Test(arguments: [(1, 64, 9, 64), (1, 65, 17, 71), (3, 96, 40, 100), (2, 63, 8, 200), (5, 7, 31, 13)])
+  func productsMatchTheCPU(batches: Int, rows: Int, inner: Int, columns: Int) {
+    var generator = SeededGenerator(seed: 11)
+    let a = Tensor<Float>.randomNormal([batches, rows, inner], using: &generator)
+    let b = Tensor<Float>.randomNormal([batches, inner, columns], using: &generator)
+    let cpu = Compute.$device.withValue(.cpu) { matmul(a, b).values }
+    let gpu = Compute.$device.withValue(.gpu) { matmul(a, b).values }
+    let half = Compute.$device.withValue(.gpu) {
+      matmul(a.cast(to: Float16.self), b.cast(to: Float16.self)).cast(to: Float.self).values
+    }
+    #expect(cpu.count == gpu.count)
+    #expect(zip(cpu, gpu).allSatisfy { abs($0 - $1) < 1e-3 })
+    #expect(zip(cpu, half).allSatisfy { abs($0 - $1) < 0.1 })
+  }
+}

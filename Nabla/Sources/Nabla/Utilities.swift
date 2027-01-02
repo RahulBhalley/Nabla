@@ -7,6 +7,12 @@ extension ParameterVector {
   /// The `p`-norm of all the values together; `p` may be infinity. PyTorch's `get_total_norm`.
   public func totalNorm(p: Float = 2) -> Float {
     precondition(p > 0, "p must be positive")
+    if p == 2 {
+      // Summed where the gradients are, so that only one number is copied to main memory.
+      var squares = Tensor<Float>(0)
+      for value in tensors(of: self) { squares = squares + (value * value).sum() }
+      return squares.item().squareRoot()
+    }
     let all = tensors(of: self).flatMap(\.values)
     if p == .infinity { return all.reduce(0) { Swift.max($0, Swift.abs($1)) } }
     let sum = all.reduce(0.0) { $0 + Foundation.pow(Double(Swift.abs($1)), Double(p)) }

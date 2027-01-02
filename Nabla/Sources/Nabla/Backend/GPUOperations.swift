@@ -276,6 +276,29 @@ extension Tensor where Element: FloatingElement {
       threads: total, indices: [from.map { $0 < 0 ? UInt32.max : UInt32($0) }])
   }
 
+  /// `gpuGathered` of one element per row. The size of this tensor, not of the small result,
+  /// decides the device, so that a large one is not copied to main memory.
+  func gpuPicked(_ places: [Int]) -> Tensor? {
+    guard
+      let metal = Self.gpu(
+        work: count, threshold: elementThreshold, inputs: [self], outputs: places.count)
+    else { return nil }
+    return Self.queued(
+      metal, .gather, shape: [places.count], inputs: [self], parameters: [Float(0).bitPattern],
+      threads: places.count, indices: [places.map { $0 < 0 ? UInt32.max : UInt32($0) }])
+  }
+
+  /// `[rows, classes]` zeros with element `row` of this tensor in column `labels[row]`.
+  func gpuUnpicked(_ labels: [Int32], into full: [Int]) -> Tensor? {
+    let total = elementCount(full)
+    guard
+      let metal = Self.gpu(work: total, threshold: elementThreshold, inputs: [self], outputs: total)
+    else { return nil }
+    return Self.queued(
+      metal, .unpick, shape: full, inputs: [self], parameters: [UInt32(full[1])], threads: total,
+      indices: [labels.map { $0 < 0 ? UInt32.max : UInt32($0) }])
+  }
+
   /// The reverse of `gpuGathered`: adds each element into position `from[i]` of zeros.
   func gpuScattered(_ from: [Int], into full: [Int]) -> Tensor? {
     let total = elementCount(full)
