@@ -32,7 +32,7 @@ private func near(_ a: Tensor<Float>, _ b: Tensor<Float>, _ tolerance: Float = 1
     let out = cell(x, h)
     for j in 0..<2 {
       let (a, b) = combine(x, cell.inputWeight, h, cell.hiddenWeight, j)
-      let sum = a + b + cell.bias[j]
+      let sum = a + b + cell.bias[j] + cell.hiddenBias[j]
       #expect(abs(out[0, j] - (relu ? max(sum, 0) : tanh(sum))) < 1e-6)
     }
     checkLayerGradient(x) { cell($0, h) }
@@ -48,7 +48,7 @@ private func near(_ a: Tensor<Float>, _ b: Tensor<Float>, _ tolerance: Float = 1
     for j in 0..<2 {
       func part(_ k: Int) -> Float {
         let (a, b) = combine(x, cell.inputWeight, h, cell.hiddenWeight, k * 2 + j)
-        return a + b + cell.bias[k * 2 + j]
+        return a + b + cell.bias[k * 2 + j] + cell.hiddenBias[k * 2 + j]
       }
       let memory = sigmoid(part(1)) * state[0, 2 + j] + sigmoid(part(0)) * tanh(part(2))
       #expect(abs(out[0, 2 + j] - memory) < 1e-6)
@@ -66,11 +66,11 @@ private func near(_ a: Tensor<Float>, _ b: Tensor<Float>, _ tolerance: Float = 1
     for j in 0..<2 {
       func parts(_ k: Int) -> (Float, Float) {
         let (a, b) = combine(x, cell.inputWeight, h, cell.hiddenWeight, k * 2 + j)
-        return (a + cell.bias[k * 2 + j], b)
+        return (a + cell.bias[k * 2 + j], b + cell.hiddenBias[k * 2 + j])
       }
       let reset = sigmoid(parts(0).0 + parts(0).1)
       let update = sigmoid(parts(1).0 + parts(1).1)
-      let new = tanh(parts(2).0 + reset * (parts(2).1 + cell.hiddenBias[j]))
+      let new = tanh(parts(2).0 + reset * parts(2).1)
       #expect(abs(out[0, j] - ((1 - update) * new + update * h[0, j])) < 1e-6)
     }
     checkLayerGradient(x) { cell($0, h) }

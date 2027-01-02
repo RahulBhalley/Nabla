@@ -337,24 +337,13 @@ for mode in ("sum", "mean", "max"):
 
 # Recurrent
 def recurrent_weights(kind, ih, hh, bih, bhh):
-    h = hh.shape[1]
-    if kind == "gru":
-        bias = torch.cat([bih[: 2 * h] + bhh[: 2 * h], bih[2 * h:]])
-        return {"input": ih.t(), "hidden": hh.t(), "bias": bias, "hbias": bhh[2 * h:]}
-    return {"input": ih.t(), "hidden": hh.t(), "bias": bih + bhh}
+    return {"input": ih.t(), "hidden": hh.t(), "bias": bih, "hbias": bhh}
 
 
 def recurrent_grads(kind, m, suffix):
     ih, hh, bih, bhh = (getattr(m, n + suffix) for n in ("weight_ih", "weight_hh", "bias_ih", "bias_hh"))
     weights = recurrent_weights(kind, ih, hh, bih, bhh)
-    h = hh.shape[1]
-    # A bias that stands for two of PyTorch's has the gradient of either.
-    grads = {"input": ih.grad.t(), "hidden": hh.grad.t()}
-    if kind == "gru":
-        grads["bias"] = bih.grad
-        grads["hbias"] = bhh.grad[2 * h:]
-    else:
-        grads["bias"] = bih.grad
+    grads = {"input": ih.grad.t(), "hidden": hh.grad.t(), "bias": bih.grad, "hbias": bhh.grad}
     return weights, grads
 
 

@@ -380,9 +380,11 @@ private func normalization(_ name: String, _ c: Fixture) -> Results? {
 
 private func setWeights(_ cell: inout RNNCell, _ c: Fixture, _ i: String) {
   (cell.inputWeight, cell.hiddenWeight, cell.bias) = (c["input" + i], c["hidden" + i], c["bias" + i])
+  cell.hiddenBias = c["hbias" + i]
 }
 private func setWeights(_ cell: inout LSTMCell, _ c: Fixture, _ i: String) {
   (cell.inputWeight, cell.hiddenWeight, cell.bias) = (c["input" + i], c["hidden" + i], c["bias" + i])
+  cell.hiddenBias = c["hbias" + i]
 }
 private func setWeights(_ cell: inout GRUCell, _ c: Fixture, _ i: String) {
   (cell.inputWeight, cell.hiddenWeight, cell.bias) = (c["input" + i], c["hidden" + i], c["bias" + i])
@@ -399,7 +401,7 @@ private func cellResults(_ kind: String, _ c: Fixture) -> Results? {
     let g = back(c["w"])
     return [
       "y": y, "gx": g.1, "gstate": g.2, "ginput": g.0.inputWeight, "ghidden": g.0.hiddenWeight,
-      "gbias": g.0.bias,
+      "gbias": g.0.bias, "ghbias": g.0.hiddenBias,
     ]
   case "lstm":
     var cell = LSTMCell(inputs: 3, hidden: 4, using: &generator)
@@ -408,7 +410,7 @@ private func cellResults(_ kind: String, _ c: Fixture) -> Results? {
     let g = back(c["w"])
     return [
       "y": y, "gx": g.1, "gstate": g.2, "ginput": g.0.inputWeight, "ghidden": g.0.hiddenWeight,
-      "gbias": g.0.bias,
+      "gbias": g.0.bias, "ghbias": g.0.hiddenBias,
     ]
   case "gru":
     var cell = GRUCell(inputs: 3, hidden: 4, using: &generator)
@@ -449,13 +451,19 @@ private func recurrentResults(_ name: String, _ c: Fixture) -> Results? {
     var layer = RNN(inputs: 3, hidden: 4, layers: layers, bidirectional: both, using: &generator)
     for i in layer.cells.indices { setWeights(&layer.cells[i], c, String(i)) }
     return recurrent(layer, c) { g, i in
-      ["ginput" + i: g.inputWeight, "ghidden" + i: g.hiddenWeight, "gbias" + i: g.bias]
+      [
+        "ginput" + i: g.inputWeight, "ghidden" + i: g.hiddenWeight, "gbias" + i: g.bias,
+        "ghbias" + i: g.hiddenBias,
+      ]
     }
   case "lstm":
     var layer = LSTM(inputs: 3, hidden: 4, layers: layers, bidirectional: both, using: &generator)
     for i in layer.cells.indices { setWeights(&layer.cells[i], c, String(i)) }
     return recurrent(layer, c) { g, i in
-      ["ginput" + i: g.inputWeight, "ghidden" + i: g.hiddenWeight, "gbias" + i: g.bias]
+      [
+        "ginput" + i: g.inputWeight, "ghidden" + i: g.hiddenWeight, "gbias" + i: g.bias,
+        "ghbias" + i: g.hiddenBias,
+      ]
     }
   case "gru":
     var layer = GRU(inputs: 3, hidden: 4, layers: layers, bidirectional: both, using: &generator)

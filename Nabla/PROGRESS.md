@@ -453,3 +453,15 @@ memory between them.
 | epoch 4 | 4.19 | 4.09 |
 
 After 4 epochs the translations are still poor, as expected from the section above.
+
+## 2027-01-02: four gaps closed
+
+- `argmax` runs on the GPU. It was CPU only, so every call waited for the GPU and copied the data.
+- `MultiheadAttention` builds its mask and padding from tensor operations, not in a loop on the CPU.
+- Added `multinomial`, PyTorch's sampling from a list of weights.
+- `RNNCell`, `LSTMCell` and `GRUCell` have PyTorch's two biases, `bias` and `hiddenBias`, so an
+  optimizer now moves them as PyTorch's would. Weight files saved from recurrent layers before this
+  change no longer load.
+
+145 tests pass on `automatic`, `cpu` and `gpu`. 883 tensors in 236 cases match PyTorch 2.9.1, which
+lacks `LinearCrossEntropyLoss`, so those cases were not compared this time.

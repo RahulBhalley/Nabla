@@ -80,26 +80,20 @@ public struct MultiheadAttention {
       .transposed([0, 2, 1, 3])
   }
 
+  /// What to add to the scores. It is built from tensor operations, so it stays on the
+  /// device that holds the inputs.
   private func additive(
     _ queryInput: Tensor<Float>, _ keyInput: Tensor<Float>, _ mask: Tensor<Float>?,
     _ padding: Tensor<Float>?
   ) -> Tensor<Float> {
     let (batch, queries, keys) = (queryInput.shape[0], queryInput.shape[1], keyInput.shape[1])
-    let allowed = mask?.values
-    let ignored = padding?.values
     precondition(mask == nil || mask!.shape == [queries, keys], "the mask must be [queries, keys]")
     precondition(padding == nil || padding!.shape == [batch, keys], "padding must be [batch, keys]")
-    var result = [Float](repeating: 0, count: batch * queries * keys)
-    for b in 0..<batch {
-      for q in 0..<queries {
-        for k in 0..<keys {
-          var value = allowed?[q * keys + k] ?? 0
-          if let ignored, ignored[b * keys + k] != 0 { value = -.infinity }
-          result[(b * queries + q) * keys + k] = value
-        }
-      }
-    }
-    return Tensor(shape: [batch, 1, queries, keys], values: result)
+    guard let padding else { return mask ?? Tensor(0) }
+    // The logarithm of "is zero" is 0 for tokens to keep and -infinity for tokens to ignore.
+    let ignored = Tensor.zipped(padding, Tensor(0), .equal).log()
+      .reshaped(to: [batch, 1, 1, keys])
+    return mask.map { ignored + $0 } ?? ignored
   }
 }
 

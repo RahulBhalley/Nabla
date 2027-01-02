@@ -160,6 +160,23 @@ private let elementwiseSource = """
     out[i] = r;
   }
 
+  // The first largest of p[0] elements that are p[1] apart.
+  kernel void argmax(
+      device const element* x [[buffer(0)]], device int* out [[buffer(1)]],
+      constant uint* p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    const uint start = (i / p[1]) * p[0] * p[1] + i % p[1];
+    uint best = 0;
+    element top = x[start];
+    for (uint k = 1; k < p[0]; k++) {
+      const element value = x[start + k * p[1]];
+      if (value > top) {
+        top = value;
+        best = k;
+      }
+    }
+    out[i] = int(best);
+  }
+
   // p: two key words, rate, scale. The same numbers as `Tensor.dropoutMask` on the CPU.
   kernel void dropoutMask(
       device element* out [[buffer(0)]], constant uint* p [[buffer(1)]],
@@ -336,7 +353,7 @@ private let elementwiseSource = """
 
 enum MetalKernel: String, CaseIterable {
   case unary, binary, strided, reduce, patches, unpatches, gather, convert, join, place, take, untake
-  case dropoutMask, unpick
+  case dropoutMask, unpick, argmax
 }
 
 /// One serial queue of GPU work. Dispatches are collected into a command buffer and run in

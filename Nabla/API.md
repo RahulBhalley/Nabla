@@ -58,11 +58,12 @@ or `Double`; layers and optimizers use `Float`.
 | `.zeros`, `.ones`, `.full(shape, value)`, `.arange(n)` | Filled tensors |
 | `.randomUniform(shape, low:high:using:)` | Uniform values, seeded |
 | `.randomNormal(shape, mean:standardDeviation:using:)` | Normal values, seeded |
+| `t.multinomial(samples, replacement:using:)` | Draws positions along the last axis in proportion to the values (CPU) |
 | `shape`, `rank`, `count`, `values`, `t[i, j]`, `item()` | Reading |
 
 ## Operations
 
-All are differentiable except `argmax` and `oneHot`. Binary operations broadcast like NumPy.
+All are differentiable except `argmax`, `multinomial` and `oneHot`. Binary operations broadcast like NumPy.
 
 | API | Meaning |
 |---|---|
@@ -103,7 +104,7 @@ Compute.$device.withValue(.gpu) {
 
 `NABLA_DEVICE=cpu|gpu|automatic` sets the default for a run. `Compute.isGPUAvailable` says
 whether there is a usable GPU, and `Compute.synchronize()` waits for queued work, for timing.
-`argmax`, `oneHot` and the binary cross entropy value run on the CPU.
+`multinomial`, `oneHot` and the binary cross entropy value run on the CPU.
 `scripts/swiftw run NablaBench -c release` times operations and training steps.
 
 ## Float16
@@ -309,5 +310,4 @@ gradients in a release build, for example against finite differences.
 
 ## Not there yet
 
-`Float16` layers and mixed precision training, saving dropout and data loader positions, GPU
-`argmax`. [NN.md](NN.md) lists the parts of `torch.nn` that are not provided.
+`Float16` layers and mixed precision training, saving dropout and data loader positions. [NN.md](NN.md) lists the parts of `torch.nn` that are not provided.

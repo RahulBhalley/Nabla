@@ -22,12 +22,14 @@ private func recurrentWeight(
   return .randomUniform(shape, low: -limit, high: limit, using: &generator)
 }
 
-/// `h' = f(x W + h U + bias)` with `f` tanh or ReLU.
+/// `h' = f(x W + h U + bias + hiddenBias)` with `f` tanh or ReLU. The two biases are
+/// PyTorch's `bias_ih` and `bias_hh`.
 @Model
 public struct RNNCell: RecurrentCell {
   public var inputWeight: Tensor<Float>
   public var hiddenWeight: Tensor<Float>
   public var bias: Tensor<Float>
+  public var hiddenBias: Tensor<Float>
   @noDerivative public let hiddenSize: Int
   @noDerivative public let relu: Bool
   public var stateSize: Int { hiddenSize }
@@ -36,13 +38,14 @@ public struct RNNCell: RecurrentCell {
     inputWeight = recurrentWeight([inputs, hidden], hidden: hidden, using: &generator)
     hiddenWeight = recurrentWeight([hidden, hidden], hidden: hidden, using: &generator)
     bias = recurrentWeight([hidden], hidden: hidden, using: &generator)
+    hiddenBias = recurrentWeight([hidden], hidden: hidden, using: &generator)
     hiddenSize = hidden
     self.relu = relu
   }
 
   @differentiable(reverse)
   public func callAsFunction(_ input: Tensor<Float>, _ state: Tensor<Float>) -> Tensor<Float> {
-    let sum = matmul(input, inputWeight) + matmul(state, hiddenWeight) + bias
+    let sum = matmul(input, inputWeight) + matmul(state, hiddenWeight) + (bias + hiddenBias)
     return relu ? sum.relu() : sum.tanh()
   }
 }
@@ -55,6 +58,8 @@ public struct LSTMCell: RecurrentCell {
   public var inputWeight: Tensor<Float>
   public var hiddenWeight: Tensor<Float>
   public var bias: Tensor<Float>
+  /// PyTorch's `bias_hh`; `bias` is its `bias_ih`.
+  public var hiddenBias: Tensor<Float>
   @noDerivative public let hiddenSize: Int
   public var stateSize: Int { 2 * hiddenSize }
 
@@ -62,6 +67,7 @@ public struct LSTMCell: RecurrentCell {
     inputWeight = recurrentWeight([inputs, 4 * hidden], hidden: hidden, using: &generator)
     hiddenWeight = recurrentWeight([hidden, 4 * hidden], hidden: hidden, using: &generator)
     bias = recurrentWeight([4 * hidden], hidden: hidden, using: &generator)
+    hiddenBias = recurrentWeight([4 * hidden], hidden: hidden, using: &generator)
     hiddenSize = hidden
   }
 
@@ -70,7 +76,8 @@ public struct LSTMCell: RecurrentCell {
     let h = withoutDerivative(at: hiddenSize)
     let previous = state.slice(0..<h, axis: 1)
     let memory = state.slice(h..<2 * h, axis: 1)
-    let all = matmul(input, inputWeight) + matmul(previous, hiddenWeight) + bias
+    let all = matmul(input, inputWeight) + matmul(previous, hiddenWeight)
+      + (bias + hiddenBias)
     let keep = all.slice(h..<2 * h, axis: 1).sigmoid()
     let take = all.slice(0..<h, axis: 1).sigmoid()
     let new = all.slice(2 * h..<3 * h, axis: 1).tanh()
@@ -87,7 +94,7 @@ public struct GRUCell: RecurrentCell {
   public var inputWeight: Tensor<Float>
   public var hiddenWeight: Tensor<Float>
   public var bias: Tensor<Float>
-  /// The new value's second bias, which the reset gate scales.
+  /// PyTorch's `bias_hh`. The reset gate scales its part for the new value.
   public var hiddenBias: Tensor<Float>
   @noDerivative public let hiddenSize: Int
   public var stateSize: Int { hiddenSize }
@@ -96,7 +103,7 @@ public struct GRUCell: RecurrentCell {
     inputWeight = recurrentWeight([inputs, 3 * hidden], hidden: hidden, using: &generator)
     hiddenWeight = recurrentWeight([hidden, 3 * hidden], hidden: hidden, using: &generator)
     bias = recurrentWeight([3 * hidden], hidden: hidden, using: &generator)
-    hiddenBias = recurrentWeight([hidden], hidden: hidden, using: &generator)
+    hiddenBias = recurrentWeight([3 * hidden], hidden: hidden, using: &generator)
     hiddenSize = hidden
   }
 
@@ -104,14 +111,14 @@ public struct GRUCell: RecurrentCell {
   public func callAsFunction(_ input: Tensor<Float>, _ state: Tensor<Float>) -> Tensor<Float> {
     let h = withoutDerivative(at: hiddenSize)
     let fromInput = matmul(input, inputWeight) + bias
-    let fromState = matmul(state, hiddenWeight)
+    let fromState = matmul(state, hiddenWeight) + hiddenBias
     let gates = (fromInput.slice(0..<2 * h, axis: 1) + fromState.slice(0..<2 * h, axis: 1))
       .sigmoid()
     let reset = gates.slice(0..<h, axis: 1)
     let update = gates.slice(h..<2 * h, axis: 1)
     let new =
       (fromInput.slice(2 * h..<3 * h, axis: 1)
-      + reset * (fromState.slice(2 * h..<3 * h, axis: 1) + hiddenBias)).tanh()
+      + reset * fromState.slice(2 * h..<3 * h, axis: 1)).tanh()
     return new + update * (state - new)
   }
 }

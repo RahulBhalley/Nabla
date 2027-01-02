@@ -155,6 +155,20 @@ extension Tensor where Element: FloatingElement {
       .reshaped(to: newShape)
   }
 
+  func gpuArgmax(outer: Int, size: Int, inner: Int, shape newShape: [Int]) -> Tensor<Int32>? {
+    let total = outer * inner
+    guard
+      let metal = Self.gpu(work: count, threshold: elementThreshold, inputs: [self], outputs: total)
+    else { return nil }
+    let resident: Storage<Int32>.Resident = withExtendedLifetime(self) {
+      metal.run(
+        .argmax, inputs: [storage.buffer(on: metal)],
+        outputBytes: total * MemoryLayout<Int32>.stride,
+        parameters: [UInt32(size), UInt32(inner)], threads: total, half: Self.isHalf)
+    }
+    return Tensor<Int32>(shape: newShape, storage: Storage(count: total, resident: resident))
+  }
+
   func gpuSummed(to target: [Int]) -> Tensor? {
     let padding = rank - target.count
     guard padding >= 0, broadcastShape(target, shape) == shape,

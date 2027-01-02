@@ -107,7 +107,7 @@ Sequences are `[batch, time, inputs]`.
 
 | PyTorch | Nabla |
 |---|---|
-| RNNCell, LSTMCell, GRUCell | `RNNCell`, `LSTMCell`, `GRUCell`: `cell(input, state)`; the LSTM state is hidden then memory in one tensor |
+| RNNCell, LSTMCell, GRUCell | `RNNCell`, `LSTMCell`, `GRUCell`: `cell(input, state)`; the LSTM state is hidden then memory in one tensor. `bias` and `hiddenBias` are PyTorch's `bias_ih` and `bias_hh` |
 | RNN, LSTM, GRU | `RNN`, `LSTM`, `GRU` with layers, bidirectional and dropout; `layer(x)` returns the output, `layer.run(x, from:)` also the final state |
 | RNNBase | `Recurrent<Cell>`, which also accepts your own `RecurrentCell` |
 
