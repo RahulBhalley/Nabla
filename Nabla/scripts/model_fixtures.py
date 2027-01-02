@@ -5,7 +5,7 @@ Needs `torch` and `transformers`. The first argument is a folder to write into. 
 is a model folder already on disk; nothing is downloaded. Two tiny random models, one Llama-style
 and one Qwen2-style, are made as well.
 
-    python3 scripts/model_fixtures.py /tmp/models ~/Library/Caches/Nabla/hub/SmolLM2-135M-Instruct
+    python3 scripts/model_fixtures.py /tmp/models ~/Library/Caches/Nabla/hub/HuggingFaceTB/SmolLM2-135M-Instruct
     NABLA_MODEL_FIXTURES=/tmp/models/fixtures.json scripts/swiftw test -c release --filter LanguageModelFixtures
 """
 import json

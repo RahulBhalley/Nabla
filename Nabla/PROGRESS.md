@@ -593,3 +593,16 @@ These were measured while another project was building, so a quiet Mac should do
 Loading takes 2.8 s with the file already in memory. It took 14 to 24 s when it had to come from a
 disk that was then reading at 86 MB/s.
 
+## 2027-01-02: download by name
+
+Step 5 of [MODELS_PLAN.md](MODELS_PLAN.md): `LanguageModel.load("owner/name")`, `ModelHub`, and a
+`nabla-cli` command with `pull`, `run` and `inspect`, which replaces `NablaChat`. The command is
+not called `nabla`, since that clashes with the library's name on a Mac's file system.
+
+- Tested against a fake Hub: dropped connections, a server ignoring ranges, wrong content,
+  redirects (the token does not follow), refused access, bad names and listings, updates,
+  two downloads at once and cancelling.
+- Against the real Hub: SmolLM2 and Qwen2.5 already on disk were verified without downloading;
+  a download killed partway continued and gave the right SHA-256; `inspect` read 290 tensor
+  descriptions without the weights.
+

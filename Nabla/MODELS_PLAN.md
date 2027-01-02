@@ -88,7 +88,7 @@ structure cannot be generated from the weights. Instead:
 - Done when: logits match `transformers` and 100 greedy tokens are identical. Record tokens per
   second and peak memory.
 
-### 5. Download by name
+### 5. Download by name (done 2027-01-02)
 
 - `load("owner/name")` fetches only the needed files into `~/Library/Caches/Nabla/hub`, resumes,
   verifies sizes and hashes, and works offline afterwards. A token is needed only for gated models

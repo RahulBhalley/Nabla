@@ -3,7 +3,7 @@ import Nabla
 import Testing
 
 /// Writes a tiny Llama-style model folder, without a tokenizer.
-private func tinyFolder(
+func tinyFolder(
   config change: (inout [String: Any]) -> Void = { _ in },
   weights alter: (inout [String: Tensor<Float>]) -> Void = { _ in }
 ) throws -> URL {

@@ -403,8 +403,28 @@ let answer = try model.generate("Why is the sky blue?") { print($0, terminator: 
 A setting in `config.json` that would change the result and is not reproduced (another model type,
 rotary scaling, a sliding window) is refused. The model can only be run, not yet trained.
 
+### Download by name
+
+```swift
+let model = try await LanguageModel.load("Qwen/Qwen2.5-0.5B-Instruct")
+```
+
+The files that are read (never pickled weights) go into `~/Library/Caches/Nabla/hub/owner/name`.
+Each is checked against the size and hash the Hub lists, an interrupted download continues where
+it stopped, and a complete model needs no network. `HF_TOKEN` is needed only for gated or private
+models, is sent only to the Hub and is not stored.
+
+| API | Meaning |
+|---|---|
+| `LanguageModel.load(_:revision:hub:progress:)` | Download if needed, then load |
+| `ModelHub().download(_:revision:update:progress:)` | The model's folder; `update` asks whether it changed |
+| `list(_:)`, `contents(of:in:)`, `tensors(of:in:)` | Look without downloading the weights |
+| `cached(_:)`, `folder(for:)` | What is here, and where |
+
 ```bash
-scripts/swiftw run -c release NablaChat <model folder> --stats
+scripts/swiftw run -c release nabla-cli inspect Qwen/Qwen2.5-0.5B-Instruct
+scripts/swiftw run -c release nabla-cli pull Qwen/Qwen2.5-0.5B-Instruct
+scripts/swiftw run -c release nabla-cli run Qwen/Qwen2.5-0.5B-Instruct --repetition-penalty 1.1
 ```
 
 ## Not there yet
