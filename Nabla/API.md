@@ -397,6 +397,7 @@ let answer = try model.generate("Why is the sky blue?") { print($0, terminator: 
 | `generate(tokens:)` | Ids in, ids out; `onToken` can stop it |
 | `logits(_:caches:)`, `newCaches()` | The scores of the next token |
 | `maxTokens`, `sampler`, `seed` | Length, and how each token is chosen (greedy unless told) |
+| `repetitionPenalty` | Above 1, discourages tokens already in the text, as Hugging Face does |
 | `CausalLanguageModel<Float>` | The same with `Float` weights, twice the memory |
 
 A setting in `config.json` that would change the result and is not reproduced (another model type,

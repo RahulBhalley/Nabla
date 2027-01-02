@@ -218,14 +218,19 @@ public struct CausalLanguageModel<Weight: FloatingElement> {
 
   /// The tokens that follow `prompt`, up to an end of text token, which is not returned.
   /// `onToken` sees each as it is chosen and can stop by returning false.
+  ///
+  /// A `repetitionPenalty` above 1 lowers the score of every token already in the text, as
+  /// Hugging Face does it. Some models, Qwen among them, ask for one in their settings.
   public func generate(
     tokens prompt: [Int32], maxTokens: Int = 256, sampler: Sampler = .greedy, seed: UInt64 = 0,
-    onToken: (Int32) -> Bool = { _ in true }
+    repetitionPenalty: Float = 1, onToken: (Int32) -> Bool = { _ in true }
   ) throws -> [Int32] {
     precondition(!prompt.isEmpty && maxTokens >= 0, "generation needs a prompt")
     var caches = newCaches()
     var generator = SeededGenerator(seed: seed)
     var result: [Int32] = []
+    precondition(repetitionPenalty > 0, "a repetition penalty is positive")
+    var seen = repetitionPenalty == 1 ? [] : Set(prompt)
     var next = prompt[...]
     // A long prompt is read in parts, which bounds the memory that it needs at once.
     var scores: Tensor<Float>?
@@ -234,9 +239,18 @@ public struct CausalLanguageModel<Weight: FloatingElement> {
         scores = try logits(Array(next.prefix(512)), caches: &caches)
         next = next.dropFirst(512)
       }
+      if !seen.isEmpty {
+        var values = scores!.values
+        for id in seen where id >= 0 && Int(id) < values.count {
+          let value = values[Int(id)]
+          values[Int(id)] = value > 0 ? value / repetitionPenalty : value * repetitionPenalty
+        }
+        scores = Tensor(shape: scores!.shape, values: values)
+      }
       let token = sampler(scores!, using: &generator).values[0]
       if configuration.endTokens.contains(token) { break }
       result.append(token)
+      if !seen.isEmpty { seen.insert(token) }
       if !onToken(token) || caches[0].count >= configuration.contextLength { break }
       next = [token][...]
     }
@@ -246,38 +260,41 @@ public struct CausalLanguageModel<Weight: FloatingElement> {
   /// Answers a conversation. `onText` receives the reply as it is written.
   public func reply(
     to messages: [ChatMessage], maxTokens: Int = 256, sampler: Sampler = .greedy, seed: UInt64 = 0,
-    onText: (String) -> Void = { _ in }
+    repetitionPenalty: Float = 1, onText: (String) -> Void = { _ in }
   ) throws -> String {
     guard let tokenizer else { throw LanguageModelError.noTokenizer }
     return try write(
       tokenizer.encode(tokenizer.chatText(messages)), tokenizer, maxTokens: maxTokens,
-      sampler: sampler, seed: seed, onText: onText)
+      sampler: sampler, seed: seed,
+      repetitionPenalty: repetitionPenalty, onText: onText)
   }
 
   /// Answers one question.
   public func generate(
     _ prompt: String, maxTokens: Int = 256, sampler: Sampler = .greedy, seed: UInt64 = 0,
-    onText: (String) -> Void = { _ in }
+    repetitionPenalty: Float = 1, onText: (String) -> Void = { _ in }
   ) throws -> String {
     try reply(
-      to: [.user(prompt)], maxTokens: maxTokens, sampler: sampler, seed: seed, onText: onText)
+      to: [.user(prompt)], maxTokens: maxTokens, sampler: sampler, seed: seed,
+      repetitionPenalty: repetitionPenalty, onText: onText)
   }
 
   /// Continues `text` as it is, without the chat form.
   public func complete(
     _ text: String, maxTokens: Int = 256, sampler: Sampler = .greedy, seed: UInt64 = 0,
-    onText: (String) -> Void = { _ in }
+    repetitionPenalty: Float = 1, onText: (String) -> Void = { _ in }
   ) throws -> String {
     guard let tokenizer else { throw LanguageModelError.noTokenizer }
     var ids = tokenizer.encode(text)
     if ids.isEmpty, let start = tokenizer.startOfText ?? tokenizer.endOfText { ids = [start] }
     return try write(
-      ids, tokenizer, maxTokens: maxTokens, sampler: sampler, seed: seed, onText: onText)
+      ids, tokenizer, maxTokens: maxTokens, sampler: sampler, seed: seed,
+      repetitionPenalty: repetitionPenalty, onText: onText)
   }
 
   private func write(
     _ prompt: [Int32], _ tokenizer: Tokenizer, maxTokens: Int, sampler: Sampler, seed: UInt64,
-    onText: (String) -> Void
+    repetitionPenalty: Float, onText: (String) -> Void
   ) throws -> String {
     var decoder = StreamingDecoder(tokenizer)
     var text = ""
@@ -287,7 +304,8 @@ public struct CausalLanguageModel<Weight: FloatingElement> {
       onText(piece)
     }
     _ = try generate(
-      tokens: prompt, maxTokens: maxTokens, sampler: sampler, seed: seed
+      tokens: prompt, maxTokens: maxTokens, sampler: sampler, seed: seed,
+      repetitionPenalty: repetitionPenalty
     ) { token in
       emit(decoder.add(token))
       return true

@@ -58,16 +58,18 @@ for folder in folders:
     else:
         prompts = [torch.randint(0, 97, (n,)).tolist() for n in (1, 2, 9, 33)]
         length = 60
-    entry = {"folder": os.path.abspath(folder), "prompts": prompts, "logits": [], "greedy": [], "seconds": []}
+    entry = {"folder": os.path.abspath(folder), "prompts": prompts, "logits": [], "greedy": [], "penalized": [], "seconds": []}
     for i, prompt in enumerate(prompts):
         ids = torch.tensor([prompt])
         with torch.no_grad():
             entry["logits"].append(model(ids).logits[0, -1].tolist())
             start = time.time()
-            full = model.generate(ids, attention_mask=torch.ones_like(ids), do_sample=False,
-                                  max_new_tokens=length, pad_token_id=0,
-                                  temperature=None, top_p=None, top_k=None)
+            # A model's own settings may add a repetition penalty, so it is always stated.
+            greedy = dict(attention_mask=torch.ones_like(ids), do_sample=False, max_new_tokens=length,
+                          pad_token_id=0, temperature=None, top_p=None, top_k=None)
+            full = model.generate(ids, repetition_penalty=1.0, **greedy)
             entry["seconds"].append(time.time() - start)
+            entry["penalized"].append(model.generate(ids, repetition_penalty=1.3, **greedy)[0, len(prompt):].tolist())
         entry["greedy"].append(full[0, len(prompt):].tolist())
     models.append(entry)
     print(os.path.basename(folder), "prompts", [len(p) for p in prompts], "seconds", [round(s, 2) for s in entry["seconds"]])

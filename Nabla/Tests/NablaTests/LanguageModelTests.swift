@@ -135,6 +135,7 @@ private struct ModelFixtures: Decodable {
     let prompts: [[Int32]]
     let logits: [[Float]]
     let greedy: [[Int32]]
+    let penalized: [[Int32]]
   }
   let models: [Model]
 }
@@ -172,6 +173,12 @@ private struct ModelFixtures: Decodable {
       let end = entry.greedy[i].firstIndex { model.configuration.endTokens.contains($0) }
       total += end ?? entry.greedy[i].count
       same += agree
+      if exact {
+        let ids = try model.generate(
+          tokens: prompt, maxTokens: entry.penalized[i].count, repetitionPenalty: 1.3)
+        let reference = entry.penalized[i].prefix { !model.configuration.endTokens.contains($0) }
+        #expect(ids == Array(reference), "\(name) prompt \(i) with a repetition penalty")
+      }
       if exact { #expect(ids == Array(entry.greedy[i].prefix(end ?? entry.greedy[i].count)), "\(name) prompt \(i)") }
     }
     print("MODEL \(name): load \(loading); largest score difference \(worst); first choice agrees \(worstBest)/\(entry.prompts.count); greedy tokens \(same)/\(total) identical; \(Int(Double(same) / seconds)) tokens/s")

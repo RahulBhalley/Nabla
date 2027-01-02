@@ -566,3 +566,30 @@ Two slow spots were found and fixed:
 - On the CPU a token took 4 s, because every product with a `Float16` weight first converted the
   whole weight. The CPU now multiplies from `Float16` directly.
 
+## 2027-01-02: Qwen2.5-0.5B-Instruct
+
+The second half of step 4. Five prompts up to 701 tokens: scores within 0.0002 of `transformers`,
+and all 407 greedy tokens identical, with `Float` and with `Float16` weights, both without a
+repetition penalty and with one of 1.3. Qwen's settings ask for a penalty of 1.1, so `generate`
+now takes `repetitionPenalty`.
+
+Greedy, with the penalty of 1.1:
+
+> **What is the capital of France?** The capital of France is Paris.
+>
+> **What is 17 + 25?** The sum of 17 and 25 is: 17 + 25 = 42
+>
+> **Why is the sky blue? Answer in two sentences.** The sky appears blue because it reflects
+> sunlight directly from the Earth's surface ... (fluent, and wrong)
+
+| 200 token reply | tokens a second | peak memory |
+|---|---|---|
+| Nabla, GPU | 20 | about 2 GB |
+| Nabla, CPU | 8 to 9 | about 3 GB |
+| `transformers`, CPU, `float32` | 12 to 13 | |
+| `transformers`, MPS, `float16` | 10 to 11 | |
+
+These were measured while another project was building, so a quiet Mac should do better.
+Loading takes 2.8 s with the file already in memory. It took 14 to 24 s when it had to come from a
+disk that was then reading at 86 MB/s.
+

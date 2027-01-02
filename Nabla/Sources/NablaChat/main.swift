@@ -4,7 +4,7 @@ import Nabla
 // Talk to a published Llama or Qwen2 style model.
 //
 //   scripts/swiftw run -c release NablaChat <model folder> [question] [--temperature 0.7]
-//       [--max-tokens 256] [--system "..."] [--stats]
+//       [--max-tokens 256] [--repetition-penalty 1.1] [--system "..."] [--stats]
 
 var arguments = Array(CommandLine.arguments.dropFirst())
 
@@ -23,6 +23,11 @@ func fail(_ message: String) -> Never {
 
 var temperature: Float = 0
 var maxTokens = 256
+var penalty: Float = 1
+if let text = option("--repetition-penalty") {
+  guard let value = Float(text), value > 0, value.isFinite else { fail("bad penalty \(text)") }
+  penalty = value
+}
 if let text = option("--temperature") {
   guard let value = Float(text), value >= 0, value.isFinite else { fail("bad temperature \(text)") }
   temperature = value
@@ -35,7 +40,7 @@ let system = option("--system")
 let stats = arguments.contains("--stats")
 arguments.removeAll { $0 == "--stats" }
 guard let folder = arguments.first else {
-  fail("usage: NablaChat <model folder> [question] [--temperature t] [--max-tokens n] [--system s] [--stats]")
+  fail("usage: NablaChat <model folder> [question] [--temperature t] [--max-tokens n] [--repetition-penalty p] [--system s] [--stats]")
 }
 let question = arguments.dropFirst().joined(separator: " ")
 
@@ -77,7 +82,7 @@ do {
     seed &+= 1
     _ = try model.generate(
       tokens: prompt, maxTokens: maxTokens,
-      sampler: Sampler(temperature: temperature, topP: 0.9), seed: seed
+      sampler: Sampler(temperature: temperature, topP: 0.9), seed: seed, repetitionPenalty: penalty
     ) { token in
       if count == 0 { first = clock.now }
       count += 1
