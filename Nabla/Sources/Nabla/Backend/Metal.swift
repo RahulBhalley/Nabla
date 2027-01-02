@@ -353,7 +353,7 @@ final class MetalBackend: @unchecked Sendable {
   /// Queued work keeps every output alive until the GPU finishes it, so large tensors send
   /// the command buffer early and make the CPU wait sooner.
   private static let batchBytes = 256 << 20
-  private static let maximumBytesInFlight = 1 << 30
+  private static let maximumBytesInFlight = 512 << 20
 
   private let device: MTLDevice
   private let queue: MTLCommandQueue
