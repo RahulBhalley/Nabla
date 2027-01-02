@@ -216,6 +216,26 @@ The weight file holds parameter shapes and `Float` values in declaration order, 
 structure. A file that is damaged or does not match throws `WeightError` and leaves the model
 unchanged.
 
+## TensorBoard
+
+`SummaryWriter` writes TensorBoard's event files directly, with nothing else to install in Swift.
+
+```swift
+let board = try SummaryWriter(logDirectory: URL(filePath: "runs/mnist"))
+try board.addScalar("loss/train", loss, step: step)
+try board.addHistogram("fc1/weight", model.fc1.weight, step: epoch)
+try board.addImage("sample", image, step: epoch)  // [height, width, 1 or 3], values 0...1
+```
+
+View it with `tensorboard --logdir runs`, which comes from Python (`pip install tensorboard`).
+The example programs log there when `NABLA_LOGDIR` is set:
+
+```sh
+NABLA_LOGDIR=runs scripts/swiftw run NablaTorchMNIST -c release
+```
+
+Each shows a `tqdm` style progress bar on standard error while it trains.
+
 ## Examples
 
 Run each with `scripts/swiftw run <name> -c release`. MNIST programs need `scripts/fetch-mnist` once.
@@ -227,6 +247,31 @@ Run each with `scripts/swiftw run <name> -c release`. MNIST programs need `scrip
 | `NablaTorchMNIST` | `pytorch/examples/mnist` |
 | `NablaVAE` | `pytorch/examples/vae` |
 | `NablaDCGAN` | `pytorch/examples/dcgan` on MNIST |
+| `NablaMNISTRNN` | `pytorch/examples/mnist_rnn` |
+| `NablaSiamese` | `pytorch/examples/siamese_network` |
+| `NablaForwardForward` | `pytorch/examples/mnist_forward_forward` |
+| `NablaRegression` | `pytorch/examples/regression` |
+| `NablaReinforce` | `pytorch/examples/reinforcement_learning` |
+| `NablaSineWaves` | `pytorch/examples/time_sequence_prediction` |
+| `NablaWordLM` | `pytorch/examples/word_language_model` |
+| `NablaTranslation` | `pytorch/examples/language_translation` |
+| `NablaSuperResolution` | `pytorch/examples/super_resolution` |
+| `NablaGCN`, `NablaGAT` | `pytorch/examples/gcn` and `gat` on Cora |
+
+The training programs run on the GPU unless `NABLA_DEVICE` says otherwise, and log to TensorBoard
+when `NABLA_LOGDIR` is set. Some need data, looked for in `~/Library/Caches/Nabla`.
+
+## Keeping the GPU busy
+
+Reading a tensor's values (`item()`, `values`) waits for the GPU. In a training loop, take the loss
+as a tensor and read it later or seldom:
+
+```swift
+let (loss, gradient) = lossAndGradient(at: model) { nllLoss($0(images), labels: labels) }
+```
+
+`values.segmentSum(segments, count: n)` adds rows into `n` groups and is differentiable.
+`values.segmentMax(segments, count: n)` takes each group's largest values.
 
 ## Recurrent and transformer layers
 

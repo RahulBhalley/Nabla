@@ -346,3 +346,60 @@ Found in the library:
 - Adding a bias to a large layer output copied the bias to full size, on the CPU when the copy was
   under 4 million elements. The GPU now repeats a trailing-axis operand while it adds. The CNN
   went from 85 to 74 s per epoch.
+
+## 2027-01-02: more pytorch/examples, a progress bar and TensorBoard
+
+Added `NablaMNISTRNN`, `NablaSiamese`, `NablaForwardForward`, `NablaRegression`, `NablaReinforce`,
+`NablaSineWaves`, `NablaWordLM`, `NablaTranslation`, `NablaSuperResolution`, `NablaGCN` and
+`NablaGAT`. Training programs draw a progress bar with live GPU use, and log to TensorBoard when
+`NABLA_LOGDIR` is set.
+
+| Program | Result so far | Full run? |
+|---|---|---|
+| MNIST LSTM | 98.55% test after 14 epochs | yes |
+| Forward-forward | 7.19% train, 7.16% test error | yes |
+| GCN / GAT | 80.9% / 80.8% test accuracy | yes |
+| Regression | learned polynomial matches the target | yes |
+| REINFORCE, actor-critic | CartPole solved (about 680 and 480 episodes) | yes |
+| Sine waves | test loss 0.00087 after step 0, 0.00036 after step 1 | no |
+| Siamese | 83% after 100 steps | no |
+| Super resolution, word LM, translation | loss falls, no NaN | no |
+
+## 2027-01-02: keeping the GPU busy
+
+Measured as the GPU's own utilization figure, sampled during training. "Before" is the old
+default, the `automatic` device:
+
+| Program | before | after |
+|---|---|---|
+| MNIST CNN | 82% | 100% |
+| DCGAN | 77% | 98% |
+| MNIST LSTM | 5% | 96% |
+| VAE | 60% | 100% |
+| Siamese | 66% | 92% |
+| Sine waves | 0% | 98% |
+| Forward-forward | 97% | 100% |
+| Word LM | 90% | 94% |
+| Translation | | 99% |
+| Super resolution | | 99% |
+| GAT | 32% | 96% |
+| GCN | | 87% |
+
+Regression and REINFORCE are too small to keep a GPU busy.
+
+What changed:
+
+- Training loops no longer read the loss at every step. `lossAndGradient` keeps it on the GPU, and
+  the progress bar shows one from a few steps back. Reading it made the CPU wait for the GPU.
+- In `automatic`, data already on the GPU now stays there. The training examples default to `gpu`.
+- Dropout masks are made on the GPU, identical to the CPU ones for the same seed.
+- Buffers of freed tensors are reused. Creating them was most of the CPU time in the LSTM, which
+  went from 18 to 10.4 s per epoch.
+- `segmentSum` and `segmentMax` run on the GPU.
+- Test batches are all queued before any result is read.
+
+Timing the command buffers of the MNIST CNN showed no idle gap over 20 ms while training or
+between epochs, and 96% busy overall. That measurement was made before test batches were queued
+together; the test pass then idled about 28 ms per batch.
+
+Still open: translation takes 2.8 s per step and peaks at 4.2 GB of memory.

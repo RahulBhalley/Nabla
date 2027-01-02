@@ -33,6 +33,67 @@ let package = Package(
     .target(name: "ExampleSupport", dependencies: ["Nabla"]),
     .executableTarget(name: "NablaTorchMNIST", dependencies: ["Nabla", "ExampleSupport"]),
     .executableTarget(name: "NablaVAE", dependencies: ["Nabla", "ExampleSupport"]),
+    .executableTarget(name: "NablaMNISTRNN", dependencies: ["Nabla", "ExampleSupport"]),
+    .executableTarget(
+      name: "NablaWordLM", dependencies: ["Nabla", "ExampleSupport"],
+      swiftSettings: [
+        .unsafeFlags(
+          ["-Xllvm", "-sil-disable-pass=devirtualizer"], .when(configuration: .release))
+      ]),
+    .executableTarget(
+      name: "NablaGCN", dependencies: ["Nabla", "ExampleSupport"],
+      swiftSettings: [
+        .unsafeFlags(
+          ["-Xllvm", "-sil-disable-pass=devirtualizer"], .when(configuration: .release))
+      ]),
+    .executableTarget(
+      name: "NablaGAT", dependencies: ["Nabla", "ExampleSupport"],
+      swiftSettings: [
+        .unsafeFlags(
+          ["-Xllvm", "-sil-disable-pass=devirtualizer"], .when(configuration: .release))
+      ]),
+    .executableTarget(
+      name: "NablaSuperResolution", dependencies: ["Nabla", "ExampleSupport"],
+      swiftSettings: [
+        .unsafeFlags(
+          ["-Xllvm", "-sil-disable-pass=devirtualizer"], .when(configuration: .release))
+      ]),
+    .executableTarget(
+      name: "NablaTranslation", dependencies: ["Nabla", "ExampleSupport"],
+      swiftSettings: [
+        .unsafeFlags(
+          ["-Xllvm", "-sil-disable-pass=devirtualizer"], .when(configuration: .release))
+      ]),
+    .executableTarget(
+      name: "NablaRegression", dependencies: ["Nabla", "ExampleSupport"],
+      swiftSettings: [
+        .unsafeFlags(
+          ["-Xllvm", "-sil-disable-pass=devirtualizer"], .when(configuration: .release))
+      ]),
+    .executableTarget(
+      name: "NablaReinforce", dependencies: ["Nabla", "ExampleSupport"],
+      swiftSettings: [
+        .unsafeFlags(
+          ["-Xllvm", "-sil-disable-pass=devirtualizer"], .when(configuration: .release))
+      ]),
+    .executableTarget(
+      name: "NablaSiamese", dependencies: ["Nabla", "ExampleSupport"],
+      swiftSettings: [
+        .unsafeFlags(
+          ["-Xllvm", "-sil-disable-pass=devirtualizer"], .when(configuration: .release))
+      ]),
+    .executableTarget(
+      name: "NablaForwardForward", dependencies: ["Nabla", "ExampleSupport"],
+      swiftSettings: [
+        .unsafeFlags(
+          ["-Xllvm", "-sil-disable-pass=devirtualizer"], .when(configuration: .release))
+      ]),
+    .executableTarget(
+      name: "NablaSineWaves", dependencies: ["Nabla", "ExampleSupport"],
+      swiftSettings: [
+        .unsafeFlags(
+          ["-Xllvm", "-sil-disable-pass=devirtualizer"], .when(configuration: .release))
+      ]),
     .executableTarget(
       name: "NablaDCGAN", dependencies: ["Nabla", "ExampleSupport"],
       // The compiler bug described above, for this program's own gradient rules.
