@@ -313,6 +313,10 @@ final class MetalBackend: @unchecked Sendable {
   private static let batchSize = 32
   /// Command buffers the CPU may run ahead by, which bounds the memory held by queued work.
   private static let maximumInFlight = 4
+  /// Queued work keeps every output alive until the GPU finishes it, so large tensors send
+  /// the command buffer early and make the CPU wait sooner.
+  private static let batchBytes = 256 << 20
+  private static let maximumBytesInFlight = 1 << 30
 
   private let device: MTLDevice
   private let queue: MTLCommandQueue
@@ -325,7 +329,8 @@ final class MetalBackend: @unchecked Sendable {
   private var commands: MTLCommandBuffer?
   private var encoder: MTLComputeCommandEncoder?
   private var encoded = 0
-  private var inFlight: [MTLCommandBuffer] = []
+  private var encodedBytes = 0
+  private var inFlight: [(buffer: MTLCommandBuffer, bytes: Int)] = []
 
   private init?() {
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue()
@@ -422,7 +427,8 @@ final class MetalBackend: @unchecked Sendable {
       else { preconditionFailure("the GPU is out of memory") }
       body(encoder, output)
       encoded += 1
-      if encoded >= Self.batchSize { submit() }
+      encodedBytes += outputBytes
+      if encoded >= Self.batchSize || encodedBytes >= Self.batchBytes { submit() }
       return Storage<Element>.Resident(buffer: output, pending: commands)
     }
   }
@@ -432,11 +438,17 @@ final class MetalBackend: @unchecked Sendable {
     guard let commands, let encoder else { return }
     encoder.endEncoding()
     commands.commit()
-    inFlight.append(commands)
+    inFlight.append((commands, encodedBytes))
     self.commands = nil
     self.encoder = nil
     encoded = 0
-    while inFlight.count > Self.maximumInFlight { complete(inFlight.removeFirst()) }
+    encodedBytes = 0
+    var bytes = inFlight.reduce(0) { $0 + $1.bytes }
+    while inFlight.count > Self.maximumInFlight || bytes > Self.maximumBytesInFlight {
+      let oldest = inFlight.removeFirst()
+      complete(oldest.buffer)
+      bytes -= oldest.bytes
+    }
   }
 
   private func complete(_ buffer: MTLCommandBuffer) {
@@ -457,7 +469,7 @@ final class MetalBackend: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     submit()
-    for buffer in inFlight { complete(buffer) }
+    for entry in inFlight { complete(entry.buffer) }
     inFlight = []
   }
 }
