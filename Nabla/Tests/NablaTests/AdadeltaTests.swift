@@ -84,3 +84,23 @@ private func squares(_ x: Tensor<Float>, backwards: Bool) -> Tensor<Float> {
     }
   }
 }
+
+@Suite struct LBFGSTests {
+  /// A line fits exactly, which L-BFGS finds in a few iterations.
+  @Test func solvesLeastSquares() {
+    var generator = SeededGenerator(seed: 4)
+    var layer = Dense(inputs: 3, outputs: 1, using: &generator)
+    let x = Tensor<Float>.randomNormal([50, 3], using: &generator)
+    let truth = Tensor<Float>(shape: [3, 1], values: [2, -1, 0.5])
+    let y = matmul(x, truth) + Tensor(0.25)
+    var optimizer = LBFGS(for: layer, learningRate: 0.8)
+    for _ in 0..<5 {
+      optimizer.step(&layer) { layer in
+        valueWithGradient(at: layer) { meanSquaredError($0(x), y) }
+      }
+    }
+    for (found, expected) in zip(layer.weight.values + layer.bias.values, [2, -1, 0.5, 0.25]) {
+      #expect(abs(found - Float(expected)) < 1e-3)
+    }
+  }
+}
