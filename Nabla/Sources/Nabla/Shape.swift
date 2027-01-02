@@ -121,3 +121,44 @@ extension Tensor where Element: FloatingElement {
     })
   }
 }
+
+extension Tensor where Element: FloatingElement {
+  /// Joins many tensors along `axis`, last first with `backwards`. Collecting the steps of a
+  /// loop in an array and joining them once takes far less time and memory than joining
+  /// inside the loop.
+  @differentiable(reverse, wrt: tensors)
+  public static func concatenated(
+    _ tensors: [Tensor], axis: Int = 0, backwards: Bool = false
+  ) -> Tensor {
+    precondition(!tensors.isEmpty, "there is nothing to join")
+    var parts = backwards ? tensors.reversed() : tensors
+    // Neighbours are joined in pairs, so every element is copied about log2(count) times.
+    while parts.count > 1 {
+      parts = stride(from: 0, to: parts.count, by: 2).map {
+        $0 + 1 < parts.count ? parts[$0].concatenated(with: parts[$0 + 1], axis: axis) : parts[$0]
+      }
+    }
+    return parts[0]
+  }
+
+  @derivative(of: concatenated(_:axis:backwards:), wrt: tensors)
+  @usableFromInline
+  static func vjpConcatenated(_ tensors: [Tensor], axis: Int, backwards: Bool) -> (
+    value: Tensor, pullback: (Tensor) -> [Tensor].TangentVector
+  ) {
+    let value = concatenated(tensors, axis: axis, backwards: backwards)
+    let out = value.shape
+    let axis = value.normalized(axis: axis)
+    let sizes = tensors.map { $0.shape[axis] }
+    return (value, { v in
+      let v = v.expanded(to: out)
+      var slices = [Tensor](repeating: .zero, count: sizes.count)
+      var start = 0
+      for index in backwards ? Array(sizes.indices.reversed()) : Array(sizes.indices) {
+        slices[index] = v.slice(start..<start + sizes[index], axis: axis)
+        start += sizes[index]
+      }
+      return [Tensor].TangentVector(slices)
+    })
+  }
+}

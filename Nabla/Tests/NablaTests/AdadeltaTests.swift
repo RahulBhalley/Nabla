@@ -58,3 +58,29 @@ import _Differentiation
     }
   }
 }
+
+@differentiable(reverse)
+private func squares(_ x: Tensor<Float>, backwards: Bool) -> Tensor<Float> {
+  var parts: [Tensor<Float>] = []
+  var current = x
+  for _ in 0..<5 {
+    current = current * x
+    parts += [current]
+  }
+  return Tensor.concatenated(parts, axis: 1, backwards: withoutDerivative(at: backwards))
+}
+
+@Suite struct ManyConcatenationTests {
+  @Test(arguments: [false, true])
+  func joinsAndDifferentiates(backwards: Bool) {
+    let x = Tensor<Float>(shape: [1, 1], values: [2])
+    let (value, back) = valueWithPullback(at: x) { squares($0, backwards: backwards) }
+    let powers: [Float] = [4, 8, 16, 32, 64]
+    let slopes: [Float] = [4, 12, 32, 80, 192]
+    #expect(value.values == (backwards ? powers.reversed() : powers))
+    for i in 0..<5 {
+      let seed = Tensor<Float>(shape: [1, 5], values: (0..<5).map { $0 == i ? 1 : 0 })
+      #expect(back(seed).values == [backwards ? slopes[4 - i] : slopes[i]])
+    }
+  }
+}

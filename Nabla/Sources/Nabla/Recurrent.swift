@@ -201,18 +201,17 @@ public struct Recurrent<Cell: RecurrentCell>: Layer {
     let size = withoutDerivative(at: cells[index].stateSize)
     let hidden = withoutDerivative(at: cells[index].hiddenSize)
     var current = state.slice(index..<index + 1, axis: 0).reshaped(to: [batch, size])
-    var outputs = Tensor<Float>.zeros([batch, 0, hidden])
+    var outputs: [Tensor<Float>] = []
     for step in 0..<withoutDerivative(at: time) {
       let t = withoutDerivative(at: reversed ? time - 1 - step : step)
       let x = input.slice(t..<t + 1, axis: 1).reshaped(to: [batch, inputs])
       current = cells[index](x, current)
       let out = current.slice(0..<hidden, axis: 1).reshaped(to: [batch, 1, hidden])
-      // A backward pass produces the last time first, so it goes in front.
-      outputs =
-        reversed
-        ? out.concatenated(with: outputs, axis: 1) : outputs.concatenated(with: out, axis: 1)
+      outputs += [out]
     }
-    return RecurrentResult(output: outputs, state: current.reshaped(to: [1, batch, size]))
+    // A backward pass produces the last time first.
+    let joined = Tensor<Float>.concatenated(outputs, axis: 1, backwards: reversed)
+    return RecurrentResult(output: joined, state: current.reshaped(to: [1, batch, size]))
   }
 }
 
