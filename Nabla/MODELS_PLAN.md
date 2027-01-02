@@ -65,7 +65,7 @@ structure cannot be generated from the weights. Instead:
 - Done when: round trips are exact; damaged, overlapping and truncated files throw; Python's
   `safetensors` reads our files and we read its files.
 
-### 2. Building blocks
+### 2. Building blocks (done 2027-01-02)
 
 - Have: RMSNorm, SiLU, GELU, GroupNorm, attention, convolutions.
 - Add: rotary positions, grouped-query attention, a key-value cache, sampling (greedy,

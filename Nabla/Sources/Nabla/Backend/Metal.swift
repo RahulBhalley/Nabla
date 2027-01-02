@@ -11,16 +11,11 @@ private let shaderSource = """
   struct Shape { uint rows; uint inner; uint columns; };
 
   // Loads the 8x8 piece of `source` that starts at (row, column), with zeros outside it.
-  static simdgroup_float8x8 load_piece(
-      device const element* source, uint rows, uint columns, uint row, uint column,
+  template <typename T>
+  static simdgroup_float8x8 load_staged(
+      device const T* source, uint rows, uint columns, uint row, uint column,
       threadgroup float* staging, uint thread_index) {
     simdgroup_float8x8 piece;
-  #if !HALF
-    if (row + 8 <= rows && column + 8 <= columns) {
-      simdgroup_load(piece, source + row * columns + column, columns);
-      return piece;
-    }
-  #endif
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for (uint i = thread_index; i < 64; i += 32) {
       const uint y = row + i / 8;
@@ -32,16 +27,104 @@ private let shaderSource = """
     return piece;
   }
 
+  static simdgroup_float8x8 load_piece(
+      device const float* source, uint rows, uint columns, uint row, uint column,
+      threadgroup float* staging, uint thread_index) {
+    if (row + 8 <= rows && column + 8 <= columns) {
+      simdgroup_float8x8 piece;
+      simdgroup_load(piece, source + row * columns + column, columns);
+      return piece;
+    }
+    return load_staged(source, rows, columns, row, column, staging, thread_index);
+  }
+
+  static simdgroup_float8x8 load_piece(
+      device const half* source, uint rows, uint columns, uint row, uint column,
+      threadgroup float* staging, uint thread_index) {
+    return load_staged(source, rows, columns, row, column, staging, thread_index);
+  }
+
+  template <typename T>
+  static void store_staged(
+      simdgroup_float8x8 piece, device T* c, uint rows, uint columns, uint row, uint column,
+      threadgroup float* staging, uint thread_index) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    simdgroup_store(piece, staging);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint i = thread_index; i < 64; i += 32) {
+      const uint r = row + i / 8;
+      const uint q = column + i % 8;
+      if (r < rows && q < columns) c[r * columns + q] = staging[i];
+    }
+  }
+
+  static void store_piece(
+      simdgroup_float8x8 piece, device float* c, uint rows, uint columns, uint row, uint column,
+      threadgroup float* staging, uint thread_index) {
+    if (row + 8 <= rows && column + 8 <= columns) {
+      simdgroup_store(piece, c + row * columns + column, columns);
+      return;
+    }
+    store_staged(piece, c, rows, columns, row, column, staging, thread_index);
+  }
+
+  static void store_piece(
+      simdgroup_float8x8 piece, device half* c, uint rows, uint columns, uint row, uint column,
+      threadgroup float* staging, uint thread_index) {
+    store_staged(piece, c, rows, columns, row, column, staging, thread_index);
+  }
+
+  static float4 load4(device const float* p) { return float4(*(device const packed_float4*)p); }
+  static float4 load4(device const half* p) { return float4(*(device const packed_half4*)p); }
+
+  // For a few rows, such as the one token a language model writes at a time, whose tiles
+  // would be mostly empty. Each threadgroup computes 32 neighbouring columns of one row: its
+  // threads share the inner axis and add their parts.
+  kernel void thin_product(
+      device const element* all_a [[buffer(0)]],
+      device const weight* all_b [[buffer(1)]],
+      device element* all_c [[buffer(2)]],
+      constant Shape& shape [[buffer(3)]],
+      uint3 group [[threadgroup_position_in_grid]],
+      uint thread_index [[thread_index_in_threadgroup]]) {
+    device const element* a = all_a + (ulong(group.z) * shape.rows + group.y) * shape.inner;
+    device const weight* b = all_b + ulong(group.z) * shape.inner * shape.columns;
+    device element* c = all_c + (ulong(group.z) * shape.rows + group.y) * shape.columns;
+    const uint first = group.x * 32;
+    if (first + 32 <= shape.columns) {
+      float4 sum[8];
+      for (uint i = 0; i < 8; i++) sum[i] = 0.0f;
+      for (uint k = thread_index; k < shape.inner; k += 32) {
+        const float value = a[k];
+        device const weight* row = b + ulong(k) * shape.columns + first;
+        for (uint i = 0; i < 8; i++) sum[i] += value * load4(row + 4 * i);
+      }
+      for (uint i = 0; i < 8; i++) {
+        const float4 total = simd_sum(sum[i]);
+        if (thread_index == 0)
+          for (uint j = 0; j < 4; j++) c[first + 4 * i + j] = total[j];
+      }
+      return;
+    }
+    for (uint column = first; column < shape.columns; column++) {
+      float sum = 0.0f;
+      for (uint k = thread_index; k < shape.inner; k += 32)
+        sum += float(a[k]) * float(b[ulong(k) * shape.columns + column]);
+      const float total = simd_sum(sum);
+      if (thread_index == 0) c[column] = total;
+    }
+  }
+
   // The grid's depth is the batch, so that a whole batch of small products runs at once.
   kernel void matrix_product(
       device const element* all_a [[buffer(0)]],
-      device const element* all_b [[buffer(1)]],
+      device const weight* all_b [[buffer(1)]],
       device element* all_c [[buffer(2)]],
       constant Shape& shape [[buffer(3)]],
       uint3 group [[threadgroup_position_in_grid]],
       uint thread_index [[thread_index_in_threadgroup]]) {
     device const element* a = all_a + ulong(group.z) * shape.rows * shape.inner;
-    device const element* b = all_b + ulong(group.z) * shape.inner * shape.columns;
+    device const weight* b = all_b + ulong(group.z) * shape.inner * shape.columns;
     device element* c = all_c + ulong(group.z) * shape.rows * shape.columns;
     threadgroup float staging[64];
     const uint first_row = group.y * 8 * TILE;
@@ -65,26 +148,11 @@ private let shaderSource = """
           simdgroup_multiply_accumulate(sum[y][x], left[y], right[x], sum[y][x]);
     }
 
-    for (uint y = 0; y < TILE; y++) {
-      for (uint x = 0; x < TILE; x++) {
-        const uint row = first_row + 8 * y;
-        const uint column = first_column + 8 * x;
-  #if !HALF
-        if (row + 8 <= shape.rows && column + 8 <= shape.columns) {
-          simdgroup_store(sum[y][x], c + row * shape.columns + column, shape.columns);
-          continue;
-        }
-  #endif
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        simdgroup_store(sum[y][x], staging);
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        for (uint i = thread_index; i < 64; i += 32) {
-          const uint r = row + i / 8;
-          const uint q = column + i % 8;
-          if (r < shape.rows && q < shape.columns) c[r * shape.columns + q] = staging[i];
-        }
-      }
-    }
+    for (uint y = 0; y < TILE; y++)
+      for (uint x = 0; x < TILE; x++)
+        store_piece(
+            sum[y][x], c, shape.rows, shape.columns, first_row + 8 * y, first_column + 8 * x,
+            staging, thread_index);
   }
   """
 
@@ -175,6 +243,83 @@ private let elementwiseSource = """
       }
     }
     out[i] = int(best);
+  }
+
+  // Scaled dot product attention. p: heads, key value heads, queries, keys, key size / 4,
+  // value size / 4, causal. One threadgroup per query; its threads split the keys, each keeping
+  // a running softmax, and then combine them.
+  kernel void attention(
+      device const float4* queries [[buffer(0)]], device const float4* keys [[buffer(1)]],
+      device const float4* values [[buffer(2)]], device float4* out [[buffer(3)]],
+      constant uint* p [[buffer(4)]], uint row [[threadgroup_position_in_grid]],
+      uint thread_index [[thread_index_in_threadgroup]]) {
+    const uint heads = p[0], groups = p[1], count = p[2], total = p[3];
+    const uint width = p[4], size = p[5];
+    const uint i = row % count;
+    const uint head = (row / count) % heads;
+    const uint batch = row / (count * heads);
+    const uint shared = batch * groups + head / (heads / groups);
+    device const float4* query = queries + ulong(row) * width;
+    device const float4* key = keys + ulong(shared) * total * width;
+    device const float4* value = values + ulong(shared) * total * size;
+    const uint limit = p[6] ? total - count + i + 1 : total;
+    const float scale = 1.0f / sqrt(float(4 * width));
+
+    float4 mixed[64];
+    for (uint d = 0; d < size; d++) mixed[d] = 0.0f;
+    float largest = -INFINITY;
+    float sum = 0.0f;
+    for (uint j = thread_index; j < limit; j += 32) {
+      float score = 0.0f;
+      for (uint d = 0; d < width; d++) score += dot(query[d], key[j * width + d]);
+      score *= scale;
+      if (score > largest) {
+        const float shrink = exp(largest - score);
+        sum *= shrink;
+        for (uint d = 0; d < size; d++) mixed[d] *= shrink;
+        largest = score;
+      }
+      const float weight = exp(score - largest);
+      sum += weight;
+      for (uint d = 0; d < size; d++) mixed[d] += weight * value[j * size + d];
+    }
+    const float highest = simd_max(largest);
+    const float share = largest == -INFINITY ? 0.0f : exp(largest - highest);
+    const float whole = simd_sum(sum * share);
+    for (uint d = 0; d < size; d++) {
+      const float4 result = simd_sum(mixed[d] * share) / whole;
+      if (thread_index == 0) out[ulong(row) * size + d] = result;
+    }
+  }
+
+  // RMS normalization of rows of p[0] numbers, one threadgroup a row. p[1] is epsilon.
+  kernel void rms_norm(
+      device const element* x [[buffer(0)]], device const element* weights [[buffer(1)]],
+      device element* out [[buffer(2)]], constant uint* p [[buffer(3)]],
+      uint row [[threadgroup_position_in_grid]],
+      uint thread_index [[thread_index_in_threadgroup]]) {
+    const uint width = p[0];
+    const ulong start = ulong(row) * width;
+    float square = 0.0f;
+    for (uint i = thread_index; i < width; i += 32) {
+      const float value = x[start + i];
+      square += value * value;
+    }
+    const float scale = rsqrt(simd_sum(square) / float(width) + as_type<float>(p[1]));
+    for (uint i = thread_index; i < width; i += 32)
+      out[start + i] = float(x[start + i]) * scale * float(weights[i]);
+  }
+
+  // Rotary positions for [..., tokens, size]. p: tokens, size.
+  kernel void rotate_pairs(
+      device const element* x [[buffer(0)]], device const element* cosine [[buffer(1)]],
+      device const element* sine [[buffer(2)]], device element* out [[buffer(3)]],
+      constant uint* p [[buffer(4)]], uint i [[thread_position_in_grid]]) {
+    const uint size = p[1], half_size = size / 2;
+    const uint column = i % size;
+    const uint place = ((i / size) % p[0]) * size + column;
+    const float turned = column < half_size ? -float(x[i + half_size]) : float(x[i - half_size]);
+    out[i] = float(x[i]) * float(cosine[place]) + turned * float(sine[place]);
   }
 
   // p: two key words, rate, scale. The same numbers as `Tensor.dropoutMask` on the CPU.
@@ -353,7 +498,8 @@ private let elementwiseSource = """
 
 enum MetalKernel: String, CaseIterable {
   case unary, binary, strided, reduce, patches, unpatches, gather, convert, join, place, take, untake
-  case dropoutMask, unpick, argmax
+  case dropoutMask, unpick, argmax, attention
+  case rmsNorm = "rms_norm", rotatePairs = "rotate_pairs"
 }
 
 /// One serial queue of GPU work. Dispatches are collected into a command buffer and run in
@@ -378,6 +524,11 @@ final class MetalBackend: @unchecked Sendable {
   private var pipelines: [Bool: [MetalKernel: MTLComputePipelineState]] = [:]
   /// By tile size in 8x8 blocks: 3 is faster for large matrices, 2 for small ones.
   private var matrixPipelines: [Bool: [Int: MTLComputePipelineState]] = [:]
+  /// `Float` times `Float16` into `Float`, by tile size.
+  private var mixedPipelines: [Int: MTLComputePipelineState] = [:]
+  /// For up to `thinRows` rows: `Float`, `Float16`, and mixed.
+  private var thinPipelines: [String: MTLComputePipelineState] = [:]
+  private static let thinRows = 8
 
   // Guarded by `lock`.
   private let lock = NSLock()
@@ -411,9 +562,18 @@ final class MetalBackend: @unchecked Sendable {
           ? "#define HALF 1\ntypedef half element;\ntypedef float other;\n"
           : "#define HALF 0\ntypedef float element;\ntypedef half other;\n"
         for tile in [2, 3] {
+          let weight = "#define TILE \(tile)\ntypedef element weight;\n"
           let matrix = try device.makeLibrary(
-            source: "#define TILE \(tile)\n" + types + shaderSource, options: options)
+            source: types + weight + shaderSource, options: options)
           matrixPipelines[half, default: [:]][tile] = try pipeline(matrix, "matrix_product")
+          thinPipelines[half ? "half" : "float"] = try pipeline(matrix, "thin_product")
+          if !half {
+            let mixed = try device.makeLibrary(
+              source: types + "#define TILE \(tile)\ntypedef half weight;\n" + shaderSource,
+              options: options)
+            mixedPipelines[tile] = try pipeline(mixed, "matrix_product")
+            thinPipelines["mixed"] = try pipeline(mixed, "thin_product")
+          }
         }
         let elementwise = try device.makeLibrary(source: types + elementwiseSource, options: options)
         pipelines[half] = try Dictionary(
@@ -425,7 +585,8 @@ final class MetalBackend: @unchecked Sendable {
       preconditionFailure("our Metal shaders failed to compile: \(error)")
     }
     // The matrix kernel assumes 32 wide SIMD groups, which Apple GPUs have.
-    guard matrixPipelines.values.flatMap(\.values).allSatisfy({ $0.threadExecutionWidth == 32 })
+    let tiled = matrixPipelines.values.flatMap(\.values) + mixedPipelines.values
+    guard tiled.allSatisfy({ $0.threadExecutionWidth == 32 })
     else { return nil }
     self.device = device
     self.queue = queue
@@ -485,22 +646,50 @@ final class MetalBackend: @unchecked Sendable {
     }
   }
 
+  /// Queues a kernel that takes one SIMD group for each of `rows` rows.
+  func runRows<Element>(
+    _ kernel: MetalKernel, inputs: [MTLBuffer], outputBytes: Int, parameters: [UInt32], rows: Int
+  ) -> Storage<Element>.Resident {
+    let pipeline = pipelines[false]![kernel]!
+    return encode(outputBytes: outputBytes) { encoder, output in
+      encoder.setComputePipelineState(pipeline)
+      for (index, input) in inputs.enumerated() { encoder.setBuffer(input, offset: 0, index: index) }
+      encoder.setBuffer(output, offset: 0, index: inputs.count)
+      parameters.withUnsafeBytes {
+        encoder.setBytes($0.baseAddress!, length: $0.count, index: inputs.count + 1)
+      }
+      encoder.dispatchThreadgroups(
+        MTLSize(width: rows, height: 1, depth: 1),
+        threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+    }
+  }
+
   func matrixProduct<Element>(
-    _ a: MTLBuffer, _ b: MTLBuffer, batches: Int, rows: Int, inner: Int, columns: Int
+    _ a: MTLBuffer, _ b: MTLBuffer, batches: Int, rows: Int, inner: Int, columns: Int,
+    halfWeights: Bool = false
   ) -> Storage<Element>.Resident {
     let stride = MemoryLayout<Element>.stride
     return encode(outputBytes: batches * rows * columns * stride) { encoder, output in
-      let tile = rows >= 64 && columns >= 64 ? 3 : 2
-      encoder.setComputePipelineState(matrixPipelines[stride == 2]![tile]!)
       var shape = (UInt32(rows), UInt32(inner), UInt32(columns))
       encoder.setBytes(&shape, length: 12, index: 3)
+      encoder.setBuffer(a, offset: 0, index: 0)
+      encoder.setBuffer(b, offset: 0, index: 1)
+      encoder.setBuffer(output, offset: 0, index: 2)
+      if rows <= Self.thinRows {
+        let pipeline = thinPipelines[halfWeights ? "mixed" : stride == 2 ? "half" : "float"]!
+        encoder.setComputePipelineState(pipeline)
+        encoder.dispatchThreadgroups(
+          MTLSize(width: (columns + 31) / 32, height: rows, depth: batches),
+          threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+        return
+      }
+      let tile = rows >= 64 && columns >= 64 ? 3 : 2
+      encoder.setComputePipelineState(
+        halfWeights ? mixedPipelines[tile]! : matrixPipelines[stride == 2]![tile]!)
       let grid = MTLSize(
         width: (columns + 8 * tile - 1) / (8 * tile), height: (rows + 8 * tile - 1) / (8 * tile),
         depth: batches)
       let group = MTLSize(width: 32, height: 1, depth: 1)
-      encoder.setBuffer(a, offset: 0, index: 0)
-      encoder.setBuffer(b, offset: 0, index: 1)
-      encoder.setBuffer(output, offset: 0, index: 2)
       encoder.dispatchThreadgroups(grid, threadsPerThreadgroup: group)
     }
   }

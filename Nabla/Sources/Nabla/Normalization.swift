@@ -169,8 +169,7 @@ public struct RMSNorm: Layer {
 
   @differentiable(reverse)
   public func callAsFunction(_ input: Tensor<Float>, mode: Mode = .inference) -> Tensor<Float> {
-    let square = (input * input).mean(axes: [-1], keepDimensions: true)
-    return input / (square + withoutDerivative(at: Tensor(epsilon))).sqrt() * scale
+    input.rmsNormalized(scale, epsilon: epsilon)
   }
 }
 

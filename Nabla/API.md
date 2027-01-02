@@ -333,6 +333,30 @@ any warning. Nabla turns off the compiler pass involved for its own release buil
 `Package.swift`). If you write differentiable functions in your own target, check their
 gradients in a release build, for example against finite differences.
 
+## Language model blocks
+
+The parts of Llama and Qwen style models, for running them. Weights may be `Float16`, which
+halves their memory; the values passing through stay `Float`.
+
+```swift
+var cache = KeyValueCache()
+let hidden = block(prompt, cache: &cache)           // [batch, tokens, dimensions]
+let next = block(oneMoreToken, cache: &cache)       // only the new token is computed
+let token = Sampler(temperature: 0.8, topK: 50, topP: 0.95)(logits, using: &generator)
+```
+
+| API | Meaning |
+|---|---|
+| `x.times(weight)` | `[..., in]` times a fixed `[in, out]` weight in `Float` or `Float16` |
+| `x.rotated(offset:base:)` | Rotary positions, as Hugging Face's Llama applies them |
+| `scaledDotProductAttention(q, k, v, causal:)` | One GPU kernel; `q` may have several heads per key head |
+| `KeyValueCache` | Keys and values of the tokens seen so far |
+| `GroupedQueryAttention`, `GatedFeedForward`, `DecoderBlock` | The layers, built from their weights |
+| `Sampler(temperature:topK:topP:)`, `.greedy` | Chooses tokens as Hugging Face does |
+| `tensor.keepOnGPU()` | Holds large weights once, on the GPU |
+
+Gradients reach the inputs of these blocks, not their weights.
+
 ## Not there yet
 
-`Float16` layers and mixed precision training, saving dropout and data loader positions. [NN.md](NN.md) lists the parts of `torch.nn` that are not provided.
+`Float16` training layers and mixed precision training, saving dropout and data loader positions. [NN.md](NN.md) lists the parts of `torch.nn` that are not provided.

@@ -482,3 +482,27 @@ The real file is a 1.2 GB `Qwen3-Embedding-0.6B` checkpoint; each tensor's shape
 magnitudes were compared. Damaged, overlapping and truncated files are rejected, and 20,000
 randomly damaged files caused no crash.
 
+## 2027-01-02: language model building blocks
+
+Step 2 of [MODELS_PLAN.md](MODELS_PLAN.md): `Float16` weights, rotary positions, grouped-query
+attention with a key-value cache, and sampling. Compared with `transformers` 4.57.6 Llama layers
+with random weights (`scripts/llm_fixtures.py`), largest difference:
+
+| norm | feed-forward | attention | decoder block | rotation | sampling |
+|---|---|---|---|---|---|
+| 2.4e-7 | 8.6e-7 | 8.9e-7 | 3.5e-6 | 1.2e-7 | 2.4e-7 |
+
+Speed of a model shaped like SmolLM2-135M with random `Float16` weights (`NablaBench llm`):
+a 128 token prompt in 110 to 160 ms, then 50 to 79 tokens per second, depending on what else the
+Mac is doing. Peak memory under 500 MB.
+
+The first version wrote 14 tokens per second. What was slow:
+
+- The matrix kernel works in 16 by 16 tiles, so a single row wasted almost all of it. A few rows
+  now use their own kernel: a 576 wide product went from 92 to 14 microseconds.
+- Normalization and rotary positions were six or seven dispatches each, and are now one.
+- Tensors kept their main memory copy after uploading. `keepOnGPU()` frees it.
+
+The product with all 49152 tokens' weights became slower with the new kernel, 2.1 against 1.0 ms,
+and is a thing to improve.
+

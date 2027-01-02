@@ -365,3 +365,83 @@ extension Tensor where Element: FloatingElement {
       ], threads: count)
   }
 }
+
+extension Tensor where Element == Float {
+  /// `[rows, inner]` times `Float16` weights `[inner, columns]`, without widening the weights.
+  static func gpuMatmul(_ a: Tensor, halfWeights b: Tensor<Float16>) -> Tensor? {
+    let (rows, inner, columns) = (a.shape[0], a.shape[1], b.shape[1])
+    // The GPU whenever it may be used: widening large weights on the CPU costs more than any
+    // small product saves.
+    guard Compute.device != .cpu, rows > 0, columns > 0, b.count > 0, let metal = MetalBackend.shared
+    else { return nil }
+    let resident: Storage<Float>.Resident = withExtendedLifetime((a, b)) {
+      metal.matrixProduct(
+        a.storage.buffer(on: metal), b.storage.buffer(on: metal), batches: 1, rows: rows,
+        inner: inner, columns: columns, halfWeights: true)
+    }
+    return Tensor(shape: [rows, columns], storage: Storage(count: rows * columns, resident: resident))
+  }
+
+  /// `scaledDotProductAttention` in one kernel, which never builds the table of scores.
+  static func gpuAttention(
+    _ queries: Tensor, _ keys: Tensor, _ values: Tensor, causal: Bool
+  ) -> Tensor? {
+    let (batch, heads, count, size) = (
+      queries.shape[0], queries.shape[1], queries.shape[2], queries.shape[3])
+    let (groups, total, valueSize) = (keys.shape[1], keys.shape[2], values.shape[3])
+    let shape = [batch, heads, count, valueSize]
+    // The kernel works four numbers at a time and holds at most 256 of a value.
+    guard size % 4 == 0, valueSize % 4 == 0, valueSize <= 256,
+      let metal = gpu(
+        work: batch * heads * count * total * (size + valueSize), threshold: matrixThreshold,
+        inputs: [queries, keys, values], outputs: elementCount(shape))
+    else { return nil }
+    let resident: Storage<Float>.Resident = withExtendedLifetime((queries, keys, values)) {
+      metal.runRows(
+        .attention, inputs: [queries, keys, values].map { $0.storage.buffer(on: metal) },
+        outputBytes: elementCount(shape) * MemoryLayout<Float>.stride,
+        parameters: [heads, groups, count, total, size / 4, valueSize / 4, causal ? 1 : 0].map {
+          UInt32($0)
+        }, rows: batch * heads * count)
+    }
+    return Tensor(shape: shape, storage: Storage(count: elementCount(shape), resident: resident))
+  }
+}
+
+extension Tensor where Element: FloatingElement {
+  /// Moves the values to the GPU and frees the copy in main memory, so that large weights are
+  /// held once. Copies of the tensor share the move. It does nothing when the CPU is in use.
+  public func keepOnGPU() {
+    guard Compute.device != .cpu, Element.self == Float.self || Element.self == Float16.self,
+      let metal = MetalBackend.shared
+    else { return }
+    storage.releaseArray(on: metal)
+  }
+}
+
+extension Tensor where Element == Float {
+  func gpuRMSNormalized(_ weights: Tensor, epsilon: Float) -> Tensor? {
+    let width = weights.count
+    guard
+      let metal = Self.gpu(
+        work: count, threshold: elementThreshold, inputs: [self, weights], outputs: count)
+    else { return nil }
+    let resident: Storage<Float>.Resident = withExtendedLifetime((self, weights)) {
+      metal.runRows(
+        .rmsNorm, inputs: [storage.buffer(on: metal), weights.storage.buffer(on: metal)],
+        outputBytes: count * MemoryLayout<Float>.stride,
+        parameters: [UInt32(width), epsilon.bitPattern], rows: count / width)
+    }
+    return Tensor(shape: shape, storage: Storage(count: count, resident: resident))
+  }
+
+  func gpuRotated(cosine: Tensor, sine: Tensor) -> Tensor? {
+    guard
+      let metal = Self.gpu(
+        work: count, threshold: loopThreshold, inputs: [self, cosine, sine], outputs: count)
+    else { return nil }
+    return Self.queued(
+      metal, .rotatePairs, shape: shape, inputs: [self, cosine, sine],
+      parameters: [UInt32(cosine.shape[0]), UInt32(cosine.shape[1])], threads: count)
+  }
+}

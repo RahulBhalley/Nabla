@@ -36,6 +36,13 @@ final class Storage<Element: TensorElement>: @unchecked Sendable {
 
   var isOnlyOnGPU: Bool { state.withLock { $0.array == nil } }
 
+  /// Uploads if needed and gives up the copy in main memory, which is read back if asked for.
+  func releaseArray(on metal: MetalBackend) {
+    guard count > 0 else { return }
+    _ = buffer(on: metal)
+    state.withLock { $0.array = nil }
+  }
+
   /// The values in main memory, waiting for the GPU if it is still computing them.
   var array: [Element] {
     state.withLock { state in
