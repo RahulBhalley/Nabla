@@ -92,9 +92,13 @@ extension Tensor where Element: FloatingElement {
     let count = elementCount(shape)
     guard let metal = gpu(work: count, threshold: elementThreshold, inputs: [a, b], outputs: count)
     else { return nil }
-    // A single element operand is read in place; other shapes are expanded first.
-    let left = a.count == 1 || a.shape == shape ? a : a.expanded(to: shape)
-    let right = b.count == 1 || b.shape == shape ? b : b.expanded(to: shape)
+    // An operand that repeats along the leading axes only, such as a bias or a scalar, is read
+    // in place; other shapes are expanded first.
+    func operand(_ t: Tensor) -> Tensor {
+      let trimmed = t.shape.drop { $0 == 1 }
+      return shape.suffix(trimmed.count).elementsEqual(trimmed) ? t : t.expanded(to: shape)
+    }
+    let (left, right) = (operand(a), operand(b))
     let code: UInt32
     switch operation {
     case .add: code = 0
@@ -107,7 +111,7 @@ extension Tensor where Element: FloatingElement {
     }
     return queued(
       metal, .binary, shape: shape, inputs: [left, right],
-      parameters: [code, left.count == 1 ? 0 : 1, right.count == 1 ? 0 : 1], threads: count)
+      parameters: [code, UInt32(left.count), UInt32(right.count)], threads: count)
   }
 
   /// A tensor of `newShape` that reads this one with `strides`: broadcasting and transposing.

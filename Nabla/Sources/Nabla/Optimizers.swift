@@ -63,3 +63,40 @@ public struct Adam<Model: ParameterContainer> {
     model.move(by: step.scaled(by: -learningRate))
   }
 }
+
+/// Adadelta, as `torch.optim.Adadelta`.
+public struct Adadelta<Model: ParameterContainer> {
+  public var learningRate: Float
+  public var rho: Float
+  public var epsilon: Float
+  public var weightDecay: Float
+  var squares: Model.TangentVector
+  var changes: Model.TangentVector
+
+  public init(
+    for model: Model, learningRate: Float = 1, rho: Float = 0.9, epsilon: Float = 1e-6,
+    weightDecay: Float = 0
+  ) {
+    self.learningRate = learningRate
+    self.rho = rho
+    self.epsilon = epsilon
+    self.weightDecay = weightDecay
+    squares = model.parameterValues.scaled(by: 0)
+    changes = squares
+  }
+
+  public mutating func update(_ model: inout Model, with gradient: Model.TangentVector) {
+    let (rho, epsilon) = (self.rho, self.epsilon)
+    var step = gradient
+    if weightDecay != 0 {
+      let decay = weightDecay
+      step.combine(model.parameterValues) { s, value in s = s + value * decay }
+    }
+    squares.combine(step) { v, g in v = v * rho + g * g * (1 - rho) }
+    // A gradient scaled by the ratio of recent step sizes to recent gradient sizes.
+    step.combine(changes) { s, u in s = s * (u + Tensor.full(u.shape, epsilon)).sqrt() }
+    step.combine(squares) { s, v in s = s / (v + Tensor.full(v.shape, epsilon)).sqrt() }
+    changes.combine(step) { u, d in u = u * rho + d * d * (1 - rho) }
+    model.move(by: step.scaled(by: -learningRate))
+  }
+}

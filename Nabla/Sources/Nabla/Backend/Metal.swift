@@ -140,8 +140,9 @@ private let elementwiseSource = """
       device const element* a [[buffer(0)]], device const element* b [[buffer(1)]],
       device element* out [[buffer(2)]], constant uint* p [[buffer(3)]],
       uint i [[thread_position_in_grid]]) {
-    const float x = a[i * p[1]];
-    const float y = b[i * p[2]];
+    // p[1] and p[2] are the operands' sizes: a smaller one repeats.
+    const float x = a[i % p[1]];
+    const float y = b[i % p[2]];
     float r = 0.0f;
     switch (p[0]) {
       case 0: r = x + y; break;

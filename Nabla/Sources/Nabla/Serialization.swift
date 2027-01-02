@@ -211,3 +211,28 @@ extension Adam {
     steps = savedSteps
   }
 }
+
+extension Adadelta {
+  /// Writes the running averages and settings. Save the weights separately.
+  public func saveState(to url: URL) throws {
+    var writer = Writer(data: optimizerMagic)
+    writer.number(UInt64(1))
+    writer.number(UInt64(3))  // Adadelta
+    for setting in [learningRate, rho, epsilon, weightDecay] { writer.number(setting) }
+    writer.tensors(tensors(of: squares) + tensors(of: changes))
+    try writer.data.write(to: url, options: .atomic)
+  }
+
+  /// Restores a saved state. The optimizer is left unchanged if the file does not match.
+  public mutating func loadState(from url: URL) throws {
+    var reader = try Reader(url, magic: optimizerMagic)
+    guard try reader.number() == 3 else { throw WeightError.wrongOptimizer }
+    let settings = try (0..<4).map { _ in try reader.float() }
+    let expected = tensors(of: squares)
+    let loaded = try reader.tensors(matching: expected + tensors(of: changes))
+    squares = replacing(squares, with: Array(loaded[..<expected.count]))
+    changes = replacing(changes, with: Array(loaded[expected.count...]))
+    (learningRate, rho, epsilon, weightDecay) =
+      (settings[0], settings[1], settings[2], settings[3])
+  }
+}
