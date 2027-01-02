@@ -618,3 +618,34 @@ source.
 - **Not done:** nothing has been compared with llama.cpp or run on a published GGUF file, so the
   decoding of real `Q4_K` and `Q6_K` data is unconfirmed, and speed is unmeasured.
 
+## 2027-01-02: GGUF, checked against llama.cpp
+
+SmolLM2-135M in `f16` (bartowski's conversion, 271 MB), and the `Q8_0`, `Q4_0` and `Q4_K_M`
+files llama.cpp 1.3.0 makes from it, compared by `scripts/llama_cpp_reference.cpp`.
+
+The real files showed two things the reader lacked: `Q4_K_M` files use `Q5_0` for some tensors,
+and shapes can carry trailing dimensions of 1.
+
+- 4,810,752 decoded weights in each file: no difference at all.
+- Token ids: the same on all 11 test texts.
+- `f16`: 247 of 247 greedy tokens the same, over 5 prompts.
+- Quantized files with llama.cpp given the same weights as floats: every greedy token the same
+  (195, 247 and 283), first scores within 0.031.
+- Quantized files as llama.cpp runs them, rounding activations too: score correlation at least
+  0.996, greedy text parting after 112 of 280 (`Q8_0`) and 105 of 247 (`Q4_K_M`) tokens.
+
+Tokens a second on the M1, 100 tokens after a 40 token prompt (llama.cpp by `llama-bench`):
+
+| File | Nabla GPU | llama.cpp GPU | Nabla CPU | llama.cpp CPU |
+|---|---|---|---|---|
+| `Q4_K_M` | 71 | 195 | 26 | 333 |
+| `f16` | 62 | 148 | 34 | 56 |
+
+`Q4_0` and `Q8_0` run at 75 to 78 on the GPU and 31 on the CPU. The quantized GPU kernel first
+gave 11 to 22: one thread for each output left the GPU mostly idle. On the CPU, copying the
+attention keys and values once per head built an index for every number; broadcasting now copies
+whole blocks, which also helps every other model.
+
+**Not checked:** a published Qwen2 GGUF file, and a model Ollama has downloaded (none here that
+Nabla supports).
+

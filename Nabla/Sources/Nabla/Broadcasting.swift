@@ -9,8 +9,22 @@ extension Tensor where Element: FloatingElement {
     if let strides = broadcastStrides(from: shape, to: target), let result = gpuStrided(target, strides) {
       return result
     }
-    let offsets = broadcastOffsets(from: shape, to: target)
-    return Tensor(shape: target, values: Element.gather(values, at: offsets))
+    // The trailing axes that stay as they are can be copied whole, without an index for each
+    // element.
+    var (axis, block) = (target.count, 1)
+    let padding = target.count - shape.count
+    while axis > padding && axis > 0 && shape[axis - 1 - padding] == target[axis - 1] {
+      axis -= 1
+      block *= target[axis]
+    }
+    let offsets = broadcastOffsets(
+      from: Array(shape.dropLast(target.count - axis)), to: Array(target[..<axis]))
+    if block == 1 { return Tensor(shape: target, values: Element.gather(values, at: offsets)) }
+    let source = values
+    var result: [Element] = []
+    result.reserveCapacity(offsets.count * block)
+    for offset in offsets { result += source[offset * block..<(offset + 1) * block] }
+    return Tensor(shape: target, values: result)
   }
 
   /// The reverse of `expanded(to:)`: adds up the axes that were repeated.

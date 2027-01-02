@@ -495,97 +495,122 @@ private let elementwiseSource = """
     out[i] = from[i] == 0xffffffff ? element(as_type<float>(p[0])) : x[from[i]];
   }
 
-  // A weight [outputs, inputs] in ggml's block formats, times x [rows, inputs]. One thread makes
-  // one output for up to 8 rows, reading each block once.
+  // A weight [outputs, inputs] in ggml's block formats, times x [rows, inputs].
   static float half_at(device const uchar* p) {
     return float(as_type<half>(ushort(p[0] | (ushort(p[1]) << 8))));
   }
 
+  // The 32 weights numbered 32 * run onwards in a row.
+  static void decode_run(device const uchar* row, uint run, uint format, thread float* w) {
+    if (format == 0) {
+      device const float* v = (device const float*)row + 32 * run;
+      for (uint j = 0; j < 32; j++) w[j] = v[j];
+    } else if (format == 1) {
+      device const half* v = (device const half*)row + 32 * run;
+      for (uint j = 0; j < 32; j++) w[j] = float(v[j]);
+    } else if (format == 30) {
+      device const ushort* v = (device const ushort*)row + 32 * run;
+      for (uint j = 0; j < 32; j++) w[j] = as_type<float>(uint(v[j]) << 16);
+    } else if (format == 8) {
+      device const uchar* block = row + 34 * run;
+      const float d = half_at(block);
+      for (uint j = 0; j < 32; j++) w[j] = d * float(as_type<char>(block[2 + j]));
+    } else if (format == 2) {
+      device const uchar* block = row + 18 * run;
+      const float d = half_at(block);
+      for (uint j = 0; j < 16; j++) {
+        w[j] = d * float(int(block[2 + j] & 15) - 8);
+        w[j + 16] = d * float(int(block[2 + j] >> 4) - 8);
+      }
+    } else if (format == 6) {
+      device const uchar* block = row + 22 * run;
+      const float d = half_at(block);
+      const uint high = uint(block[2]) | (uint(block[3]) << 8) | (uint(block[4]) << 16)
+          | (uint(block[5]) << 24);
+      for (uint j = 0; j < 16; j++) {
+        const uint first = (block[6 + j] & 15) | (((high >> j) << 4) & 16);
+        const uint second = (block[6 + j] >> 4) | ((high >> (j + 12)) & 16);
+        w[j] = d * float(int(first) - 16);
+        w[j + 16] = d * float(int(second) - 16);
+      }
+    } else if (format == 12) {
+      // Blocks of 256: four groups of 64, whose halves are the low and the high four bits.
+      device const uchar* block = row + 144 * (run / 8);
+      const uint group = (run / 2) % 4, upper = run % 2, j = 2 * group + upper;
+      device const uchar* s = block + 4;
+      const uint a = j < 4 ? uint(s[j] & 63) : uint((s[j + 4] & 15) | ((s[j - 4] >> 6) << 4));
+      const uint b = j < 4 ? uint(s[j + 4] & 63) : uint((s[j + 4] >> 4) | ((s[j] >> 6) << 4));
+      const float scale = half_at(block) * float(a), shift = half_at(block + 2) * float(b);
+      device const uchar* q = block + 16 + 32 * group;
+      for (uint l = 0; l < 32; l++) {
+        w[l] = scale * float(upper ? q[l] >> 4 : q[l] & 15) - shift;
+      }
+    } else {
+      // Blocks of 256: two halves of 128, each four runs of 32.
+      device const uchar* block = row + 210 * (run / 8);
+      const uint n = (run / 4) % 2, i = run % 4;
+      const float d = half_at(block + 208);
+      device const uchar* low = block + 64 * n + 32 * (i % 2);
+      device const uchar* high = block + 128 + 32 * n;
+      for (uint l = 0; l < 32; l++) {
+        const uint four = i < 2 ? low[l] & 15 : low[l] >> 4;
+        const uint value = four | (((high[l] >> (2 * i)) & 3) << 4);
+        const float scale = float(as_type<char>(block[192 + 8 * n + l / 16 + 2 * i]));
+        w[l] = d * scale * float(int(value) - 32);
+      }
+    }
+  }
+
+  static float dot32(thread const float* w, device const float* x) {
+    float4 sum = 0;
+    for (uint j = 0; j < 32; j += 4) {
+      sum += float4(w[j], w[j + 1], w[j + 2], w[j + 3]) * float4(*(device const packed_float4*)(x + j));
+    }
+    return sum.x + sum.y + sum.z + sum.w;
+  }
+
+  // Many outputs: one thread makes one output for up to 8 rows, decoding each weight once.
   kernel void quantized(
       device const float* x [[buffer(0)]], device const uchar* weights [[buffer(1)]],
       device float* result [[buffer(2)]], constant uint* p [[buffer(3)]],
       uint id [[thread_position_in_grid]]) {
     const uint rows = p[0], inputs = p[1], outputs = p[2], format = p[3], row_bytes = p[4];
-    const uint output = id % outputs;
-    const uint first = (id / outputs) * 8;
+    const uint output = id % outputs, first = (id / outputs) * 8;
     const uint count = min(rows - first, 8u);
-    const uint elements = format == 12 || format == 14 ? 256 : 32;
-    const uint bytes = format == 2 ? 18 : format == 8 ? 34 : format == 12 ? 144 : format == 14 ? 210
-        : format == 0 ? 128 : 64;
     float sums[8] = {0};
-    float w[256];
-    device const uchar* block = weights + ulong(output) * row_bytes;
-    for (uint start = 0; start < inputs; start += elements, block += bytes) {
-      if (format == 0) {
-        device const float* v = (device const float*)block;
-        for (uint j = 0; j < 32; j++) w[j] = v[j];
-      } else if (format == 1) {
-        device const ushort* v = (device const ushort*)block;
-        for (uint j = 0; j < 32; j++) w[j] = float(as_type<half>(v[j]));
-      } else if (format == 30) {
-        device const ushort* v = (device const ushort*)block;
-        for (uint j = 0; j < 32; j++) w[j] = as_type<float>(uint(v[j]) << 16);
-      } else if (format == 8) {
-        const float d = half_at(block);
-        for (uint j = 0; j < 32; j++) w[j] = d * float(as_type<char>(block[2 + j]));
-      } else if (format == 2) {
-        const float d = half_at(block);
-        for (uint j = 0; j < 16; j++) {
-          w[j] = d * float(int(block[2 + j] & 15) - 8);
-          w[j + 16] = d * float(int(block[2 + j] >> 4) - 8);
-        }
-      } else if (format == 12) {
-        const float d = half_at(block), least = half_at(block + 2);
-        device const uchar* s = block + 4;
-        for (uint group = 0; group < 4; group++) {
-          float scale[2], shift[2];
-          for (uint i = 0; i < 2; i++) {
-            const uint j = 2 * group + i;
-            const uint a = j < 4 ? uint(s[j] & 63) : uint((s[j + 4] & 15) | ((s[j - 4] >> 6) << 4));
-            const uint b = j < 4 ? uint(s[j + 4] & 63) : uint((s[j + 4] >> 4) | ((s[j] >> 6) << 4));
-            scale[i] = d * float(a);
-            shift[i] = least * float(b);
-          }
-          device const uchar* q = block + 16 + 32 * group;
-          for (uint l = 0; l < 32; l++) {
-            w[64 * group + l] = scale[0] * float(q[l] & 15) - shift[0];
-            w[64 * group + 32 + l] = scale[1] * float(q[l] >> 4) - shift[1];
-          }
-        }
-      } else {
-        const float d = half_at(block + 208);
-        for (uint n = 0; n < 2; n++) {
-          device const uchar* low = block + 64 * n;
-          device const uchar* high = block + 128 + 32 * n;
-          for (uint l = 0; l < 32; l++) {
-            const uint v0 = (low[l] & 15) | ((high[l] & 3) << 4);
-            const uint v1 = (low[l + 32] & 15) | (((high[l] >> 2) & 3) << 4);
-            const uint v2 = (low[l] >> 4) | (((high[l] >> 4) & 3) << 4);
-            const uint v3 = (low[l + 32] >> 4) | (((high[l] >> 6) & 3) << 4);
-            device const uchar* scales = block + 192 + 8 * n + l / 16;
-            w[128 * n + l] = d * float(as_type<char>(scales[0])) * float(int(v0) - 32);
-            w[128 * n + 32 + l] = d * float(as_type<char>(scales[2])) * float(int(v1) - 32);
-            w[128 * n + 64 + l] = d * float(as_type<char>(scales[4])) * float(int(v2) - 32);
-            w[128 * n + 96 + l] = d * float(as_type<char>(scales[6])) * float(int(v3) - 32);
-          }
-        }
-      }
-      for (uint r = 0; r < count; r++) {
-        device const float* line = x + ulong(first + r) * inputs + start;
-        float4 sum = 0;
-        for (uint j = 0; j < elements; j += 4) {
-          sum += float4(w[j], w[j + 1], w[j + 2], w[j + 3]) * float4(*(device const packed_float4*)(line + j));
-        }
-        sums[r] += sum.x + sum.y + sum.z + sum.w;
-      }
+    float w[32];
+    for (uint run = 0; run < inputs / 32; run++) {
+      decode_run(weights + ulong(output) * row_bytes, run, format, w);
+      for (uint r = 0; r < count; r++) sums[r] += dot32(w, x + ulong(first + r) * inputs + 32 * run);
     }
     for (uint r = 0; r < count; r++) result[ulong(first + r) * outputs + output] = sums[r];
+  }
+
+  // Few outputs: each has a whole SIMD group, whose lanes share out the runs, as `thin_product`
+  // does. One thread would be slow, being only as fast as a single core of the GPU.
+  kernel void quantized_split(
+      device const float* x [[buffer(0)]], device const uchar* weights [[buffer(1)]],
+      device float* result [[buffer(2)]], constant uint* p [[buffer(3)]],
+      uint id [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {
+    const uint rows = p[0], inputs = p[1], outputs = p[2], format = p[3], row_bytes = p[4];
+    const uint output = id % outputs, first = (id / outputs) * 8;
+    const uint count = min(rows - first, 8u);
+    float sums[8] = {0};
+    float w[32];
+    for (uint run = lane; run < inputs / 32; run += 32) {
+      decode_run(weights + ulong(output) * row_bytes, run, format, w);
+      for (uint r = 0; r < count; r++) sums[r] += dot32(w, x + ulong(first + r) * inputs + 32 * run);
+    }
+    for (uint r = 0; r < count; r++) {
+      const float total = simd_sum(sums[r]);
+      if (lane == 0) result[ulong(first + r) * outputs + output] = total;
+    }
   }
   """
 
 enum MetalKernel: String, CaseIterable {
   case unary, binary, strided, reduce, patches, unpatches, gather, convert, join, place, take, untake
-  case dropoutMask, unpick, argmax, attention, quantized
+  case dropoutMask, unpick, argmax, attention, quantized, quantizedSplit = "quantized_split"
   case rmsNorm = "rms_norm", rotatePairs = "rotate_pairs"
 }
 

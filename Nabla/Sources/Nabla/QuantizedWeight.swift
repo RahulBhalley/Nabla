@@ -8,6 +8,7 @@ public struct QuantizedWeight: @unchecked Sendable {
     case f32 = 0
     case f16 = 1
     case q4_0 = 2
+    case q5_0 = 6
     case q8_0 = 8
     case q4_K = 12
     case q6_K = 14
@@ -71,6 +72,14 @@ public struct QuantizedWeight: @unchecked Sendable {
   /// One row, by llama.cpp's rules.
   private func dequantize(_ row: UnsafeRawPointer, into y: UnsafeMutablePointer<Float>) {
     let block = Self.block(format)
+    // The common formats are decoded 16 values at a time.
+    func put(_ values: SIMD16<Float>, at index: Int, in y: UnsafeMutablePointer<Float>) {
+      UnsafeMutableRawPointer(y + index).storeBytes(of: values, as: SIMD16<Float>.self)
+    }
+    func bytes16(_ p: UnsafeRawPointer) -> SIMD16<UInt8> { p.loadUnaligned(as: SIMD16<UInt8>.self) }
+    func floats(_ values: SIMD16<UInt8>) -> SIMD16<Float> {
+      SIMD16<Float>(SIMD16<Int32>(truncatingIfNeeded: values))
+    }
     func half(_ p: UnsafeRawPointer) -> Float {
       Float(Float16(bitPattern: p.loadUnaligned(as: UInt16.self)))
     }
@@ -82,19 +91,34 @@ public struct QuantizedWeight: @unchecked Sendable {
       case .f32:
         for j in 0..<32 { y[j] = p.loadUnaligned(fromByteOffset: 4 * j, as: Float.self) }
       case .f16:
-        for j in 0..<32 { y[j] = half(p + 2 * j) }
+        for j in stride(from: 0, to: 32, by: 16) {
+          let halves = (p + 2 * j).loadUnaligned(as: SIMD16<UInt16>.self)
+          for l in 0..<16 { y[j + l] = Float(Float16(bitPattern: halves[l])) }
+        }
       case .bf16:
         for j in 0..<32 {
           y[j] = Float(bitPattern: UInt32(p.loadUnaligned(fromByteOffset: 2 * j, as: UInt16.self)) << 16)
         }
       case .q8_0:
         let d = half(p)
-        for j in 0..<32 { y[j] = d * Float(Int8(bitPattern: bytes[2 + j])) }
+        for j in stride(from: 0, to: 32, by: 16) {
+          let signed = unsafeBitCast(bytes16(p + 2 + j), to: SIMD16<Int8>.self)
+          put(d * SIMD16<Float>(SIMD16<Int32>(truncatingIfNeeded: signed)), at: j, in: y)
+        }
       case .q4_0:
         let d = half(p)
+        let packed = bytes16(p + 2)
+        put(d * (floats(packed & 15) - 8), at: 0, in: y)
+        put(d * (floats(packed &>> 4) - 8), at: 16, in: y)
+      case .q5_0:
+        // Four bits of each value are in `q`, the fifth in `high`.
+        let d = half(p)
+        let high = p.loadUnaligned(fromByteOffset: 2, as: UInt32.self)
         for j in 0..<16 {
-          y[j] = d * Float(Int(bytes[2 + j] & 15) - 8)
-          y[j + 16] = d * Float(Int(bytes[2 + j] >> 4) - 8)
+          let first = Int(bytes[6 + j] & 15) | Int((high >> j) << 4 & 16)
+          let second = Int(bytes[6 + j] >> 4) | Int(high >> (j + 12) & 16)
+          y[j] = d * Float(first - 16)
+          y[j + 16] = d * Float(second - 16)
         }
       case .q4_K:
         let (d, least) = (half(p), half(p + 2))
@@ -108,26 +132,31 @@ public struct QuantizedWeight: @unchecked Sendable {
         for group in 0..<4 {
           let q = bytes + 16 + 32 * group
           let (first, second) = (pair(2 * group), pair(2 * group + 1))
-          for l in 0..<32 {
-            y[64 * group + l] = first.0 * Float(q[l] & 15) - first.1
-            y[64 * group + 32 + l] = second.0 * Float(q[l] >> 4) - second.1
+          for l in stride(from: 0, to: 32, by: 16) {
+            let packed = bytes16(UnsafeRawPointer(q + l))
+            put(first.0 * floats(packed & 15) - first.1, at: 64 * group + l, in: y)
+            put(second.0 * floats(packed &>> 4) - second.1, at: 64 * group + 32 + l, in: y)
           }
         }
       case .q6_K:
         let d = half(p + 208)
         for n in 0..<2 {
           let (low, high) = (bytes + 64 * n, bytes + 128 + 32 * n)
-          for l in 0..<32 {
-            let values = [
-              (low[l] & 15) | ((high[l] & 3) << 4),
-              (low[l + 32] & 15) | (((high[l] >> 2) & 3) << 4),
-              (low[l] >> 4) | (((high[l] >> 4) & 3) << 4),
-              (low[l + 32] >> 4) | (((high[l] >> 6) & 3) << 4),
-            ]
-            for (i, value) in values.enumerated() {
+          // Four runs of 32 values, whose top two bits are shared out of `high`.
+          for l in stride(from: 0, to: 32, by: 16) {
+            let (first, second) = (bytes16(UnsafeRawPointer(low + l)), bytes16(UnsafeRawPointer(low + 32 + l)))
+            let top = bytes16(UnsafeRawPointer(high + l))
+            let values = (
+              (first & 15) | ((top & 3) &<< 4), (second & 15) | (((top &>> 2) & 3) &<< 4),
+              (first &>> 4) | (((top &>> 4) & 3) &<< 4), (second &>> 4) | (((top &>> 6) & 3) &<< 4))
+            func run(_ value: SIMD16<UInt8>, _ i: Int) {
               let scale = Float(Int8(bitPattern: bytes[192 + 8 * n + l / 16 + 2 * i]))
-              y[128 * n + 32 * i + l] = d * scale * Float(Int(value) - 32)
+              put(d * scale * (floats(value) - 32), at: 128 * n + 32 * i + l, in: y)
             }
+            run(values.0, 0)
+            run(values.1, 1)
+            run(values.2, 2)
+            run(values.3, 3)
           }
         }
       }
@@ -140,12 +169,18 @@ public struct QuantizedWeight: @unchecked Sendable {
       x.rank == 2 && x.shape[1] == inputs, "cannot multiply \(x.shape) by \(outputs)x\(inputs)")
     let rows = x.shape[0]
     if Compute.device != .cpu, rows > 0, let metal = MetalBackend.shared, let buffer {
+      let parameters = [rows, inputs, outputs, Int(format.rawValue), rowBytes].map { UInt32($0) }
+      let items = outputs * ((rows + 7) / 8)
+      let bytes = rows * outputs * MemoryLayout<Float>.stride
       let resident: Storage<Float>.Resident = withExtendedLifetime((x, buffer)) {
-        metal.run(
-          .quantized, inputs: [x.storage.buffer(on: metal), buffer],
-          outputBytes: rows * outputs * MemoryLayout<Float>.stride,
-          parameters: [UInt32(rows), UInt32(inputs), UInt32(outputs), format.rawValue, UInt32(rowBytes)],
-          threads: outputs * ((rows + 7) / 8), half: false)
+        let inputs = [x.storage.buffer(on: metal), buffer]
+        // A SIMD group for each output pays off until there are enough outputs to fill the GPU.
+        return items <= 8192
+          ? metal.runRows(
+            .quantizedSplit, inputs: inputs, outputBytes: bytes, parameters: parameters, rows: items)
+          : metal.run(
+            .quantized, inputs: inputs, outputBytes: bytes, parameters: parameters, threads: items,
+            half: false)
       }
       return Tensor(shape: [rows, outputs], storage: Storage(count: rows * outputs, resident: resident))
     }
@@ -163,15 +198,28 @@ public struct QuantizedWeight: @unchecked Sendable {
               for o in outputs * group / groups..<outputs * (group + 1) / groups {
                 dequantize(base + o * rowBytes, into: w.baseAddress!)
                 for row in 0..<rows {
-                  var sum: Float = 0
-                  let line = a! + row * inputs
+                  // Four running totals, added up once at the end.
+                  var (s0, s1) = (SIMD16<Float>(), SIMD16<Float>())
+                  var (s2, s3) = (SIMD16<Float>(), SIMD16<Float>())
+                  let line = UnsafeRawPointer(a! + row * inputs)
+                  let weights = UnsafeRawPointer(w.baseAddress!)
+                  func product(_ j: Int) -> SIMD16<Float> {
+                    line.loadUnaligned(fromByteOffset: 4 * j, as: SIMD16<Float>.self)
+                      * weights.loadUnaligned(fromByteOffset: 4 * j, as: SIMD16<Float>.self)
+                  }
                   var j = 0
+                  while j + 64 <= inputs {
+                    s0 += product(j)
+                    s1 += product(j + 16)
+                    s2 += product(j + 32)
+                    s3 += product(j + 48)
+                    j += 64
+                  }
                   while j < inputs {
-                    let x = UnsafeRawPointer(line + j).loadUnaligned(as: SIMD16<Float>.self)
-                    let y = UnsafeRawPointer(w.baseAddress! + j).loadUnaligned(as: SIMD16<Float>.self)
-                    sum += (x * y).sum()
+                    s0 += product(j)
                     j += 16
                   }
+                  let sum = ((s0 + s1) + (s2 + s3)).sum()
                   c![row * outputs + o] = sum
                 }
               }

@@ -51,11 +51,11 @@ public struct GGUFFile: Sendable {
   }
 
   static let typeNames: [UInt32: String] = [
-    0: "F32", 1: "F16", 2: "Q4_0", 8: "Q8_0", 12: "Q4_K", 14: "Q6_K", 30: "BF16",
+    0: "F32", 1: "F16", 2: "Q4_0", 6: "Q5_0", 8: "Q8_0", 12: "Q4_K", 14: "Q6_K", 30: "BF16",
   ]
   /// Elements and bytes in one block of each type.
   static let blocks: [UInt32: (elements: Int, bytes: Int)] = [
-    0: (1, 4), 1: (1, 2), 2: (32, 18), 8: (32, 34), 12: (256, 144), 14: (256, 210), 30: (1, 2),
+    0: (1, 4), 1: (1, 2), 2: (32, 18), 6: (32, 22), 8: (32, 34), 12: (256, 144), 14: (256, 210), 30: (1, 2),
   ]
 
   public let metadata: [String: Value]
@@ -112,6 +112,8 @@ public struct GGUFFile: Sendable {
         }
         size = count / block.elements * block.bytes
       }
+      // llama.cpp may write four dimensions, the unused ones being 1.
+      while shape.count > 1 && shape.last == 1 { shape.removeLast() }
       table.append((name, shape.reversed(), type, offset, size))
     }
 

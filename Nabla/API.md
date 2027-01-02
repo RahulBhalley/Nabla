@@ -430,8 +430,12 @@ scripts/swiftw run -c release nabla-cli run Qwen/Qwen2.5-0.5B-Instruct --repetit
 ## GGUF and quantized models
 
 The single-file format of llama.cpp and Ollama, for Llama and Qwen2 style models. Weights stay
-as stored and are decoded as they are multiplied: `F32`, `F16`, `BF16`, `Q8_0`, `Q4_0`, `Q4_K`
-and `Q6_K` (so `Q4_K_M` files), on the GPU or the CPU. **Not yet compared with llama.cpp.**
+as stored and are decoded as they are multiplied: `F32`, `F16`, `BF16`, `Q8_0`, `Q4_0`, `Q5_0`,
+`Q4_K` and `Q6_K` (so `Q4_K_M` files), on the GPU or the CPU.
+
+Decoded weights equal llama.cpp's exactly. Nabla keeps activations in floats, so on quantized
+files its scores differ a little from llama.cpp, which rounds them to 8 bits. It is also slower
+than llama.cpp: see [PROGRESS.md](PROGRESS.md).
 
 ```swift
 let model = try GGUFLanguageModel(contentsOf: file)

@@ -73,6 +73,7 @@ private func randomWeight(
   let (elements, size): (Int, Int) =
     switch format {
     case .q4_0: (32, 18)
+    case .q5_0: (32, 22)
     case .q8_0: (32, 34)
     case .q4_K: (256, 144)
     case .q6_K: (256, 210)
@@ -89,7 +90,7 @@ private func randomWeight(
     let at = b * size
     let scale = Float16.random(in: 0.001...0.02, using: &generator)
     switch format {
-    case .q4_0, .q8_0: put(scale, at)
+    case .q4_0, .q5_0, .q8_0: put(scale, at)
     case .q4_K:
       put(scale / 8, at)
       put(scale / 8, at + 2)
@@ -197,6 +198,51 @@ private func tinyGGUF(_ change: (inout Writer) -> Void = { _ in }) throws -> (Wr
         let worst = zip(found.values, expected).reduce(0) { max($0, abs($1.0 - $1.1)) }
         let scale = expected.reduce(0) { max($0, abs($1)) }
         #expect(worst <= 1e-5 * max(scale, 1), "\(format) \(device) \(rows) rows: \(worst) of \(scale)")
+      }
+    }
+  }
+
+  /// Enough outputs for the other GPU kernel.
+  @Test(arguments: QuantizedWeight.Format.allCases)
+  func wideQuantizedProducts(_ format: QuantizedWeight.Format) throws {
+    let (outputs, inputs) = (9001, 256)
+    let weight = try QuantizedWeight(
+      format: format, outputs: outputs, inputs: inputs,
+      data: randomWeight(format, outputs: outputs, inputs: inputs, seed: 11))
+    var generator = SeededGenerator(seed: 4)
+    let x = Tensor<Float>.randomNormal([2, inputs], using: &generator)
+    let expected = Compute.$device.withValue(.cpu) { weight.multiply(x).values }
+    let found = weight.multiply(x).values
+    let scale = expected.reduce(0) { max($0, abs($1)) }
+    #expect(zip(found, expected).allSatisfy { abs($0 - $1) <= 1e-5 * max(scale, 1) })
+  }
+
+  /// Repeating leading, middle and trailing axes on the CPU, where whole blocks are copied.
+  @Test func broadcastsInBlocks() {
+    let cases: [([Int], [Int])] = [
+      ([2, 1, 3, 4], [2, 3, 3, 4]), ([3, 4], [2, 3, 4]), ([2, 3, 1], [2, 3, 4]),
+      ([1], [2, 3]), ([], [2, 2]), ([2, 1], [2, 0]), ([0, 1, 4], [0, 3, 4]), ([1, 2], [3, 2]),
+    ]
+    Compute.$device.withValue(.cpu) {
+      for (from, to) in cases {
+        let count = from.reduce(1, *)
+        let x = Tensor<Float>(shape: from, values: (0..<count).map { Float($0) })
+        let found = x.expanded(to: to).values
+        var expected: [Float] = []
+        for i in 0..<to.reduce(1, *) {
+          var (rest, source, stride) = (i, 0, 1)
+          for axis in (0..<to.count).reversed() {
+            let index = rest % to[axis]
+            rest /= to[axis]
+            let own = axis - (to.count - from.count)
+            if own >= 0 && from[own] != 1 {
+              source += index * stride
+              stride *= from[own]
+            }
+          }
+          expected.append(Float(source))
+        }
+        #expect(found == expected, "\(from) to \(to)")
       }
     }
   }
@@ -317,5 +363,111 @@ private func tinyGGUF(_ change: (inout Writer) -> Void = { _ in }) throws -> (Wr
     try Data(manifest.replacingOccurrences(of: "ab12", with: "../x").utf8)
       .write(to: manifests.appendingPathComponent("latest"))
     #expect(throws: GGUFError.self) { try Ollama.modelFile("tiny", models: models) }
+  }
+}
+
+private let llamaFixtures = ProcessInfo.processInfo.environment["NABLA_GGUF_FIXTURES"]
+
+private struct LlamaReference: Decodable {
+  struct Text: Decodable {
+    let bytes: [UInt8]
+    let ids: [Int32]
+  }
+  struct Prompt: Decodable {
+    let ids: [Int32]
+    let greedy: [Int32]
+    let logits: [Float]
+  }
+  let model: String
+  let texts: [Text]
+  let prompts: [Prompt]
+}
+
+/// The fixtures folder holds one folder for each model, made by `scripts/llama_cpp_reference.cpp`.
+@Suite(.enabled(if: llamaFixtures != nil), .serialized) struct LlamaCppTests {
+  /// The weights decode to what ggml decodes them to.
+  private func compareWeights(_ file: GGUFFile, _ dump: Data) throws -> (Int, Float) {
+    var (at, values, worst) = (0, 0, Float(0))
+    var cached: (String, QuantizedWeight)?
+    func read<T: BitwiseCopyable>(_ type: T.Type) -> T {
+      defer { at += MemoryLayout<T>.size }
+      return dump.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: at, as: T.self) }
+    }
+    while at < dump.count {
+      let length = Int(read(UInt32.self))
+      let name = String(decoding: dump[at..<at + length], as: UTF8.self)
+      at += length
+      let (first, count, columns) = (Int(read(UInt64.self)), Int(read(UInt64.self)), Int(read(UInt64.self)))
+      if cached?.0 != name {
+        let tensor = try #require(file[name])
+        let format = try #require(QuantizedWeight.Format(rawValue: tensor.type))
+        cached = (name, try QuantizedWeight(
+          format: format, outputs: tensor.shape[0], inputs: tensor.shape[1], data: tensor.data))
+      }
+      let ours = cached!.1.rows(Array(first..<first + count))
+      #expect(ours.count == count * columns)
+      for value in ours {
+        let theirs = read(Float.self)
+        worst = max(worst, abs(value - theirs) / max(abs(theirs), 1))
+      }
+      values += ours.count
+    }
+    return (values, worst)
+  }
+
+  @Test func matchesLlamaCpp() throws {
+    let root = URL(fileURLWithPath: llamaFixtures!)
+    let clock = ContinuousClock()
+    for name in try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() {
+      let folder = root.appendingPathComponent(name)
+      guard let data = try? Data(contentsOf: folder.appendingPathComponent("reference.json")) else { continue }
+      let reference = try JSONDecoder().decode(LlamaReference.self, from: data)
+      let file = try GGUFFile(contentsOf: URL(fileURLWithPath: reference.model))
+      let (values, worst) = try compareWeights(
+        file, Data(contentsOf: folder.appendingPathComponent("weights.bin")))
+      let types = Set(file.tensors.values.map(\.typeName)).sorted().joined(separator: " ")
+      print("LLAMA \(name) [\(types)]: \(values) decoded weights, largest difference \(worst)")
+      #expect(worst < 1e-6)
+
+      var model: GGUFLanguageModel!
+      let loading = try clock.measure { model = try GGUFLanguageModel(file) }
+      let tokenizer = try #require(model.tokenizer)
+      let tokenized = reference.texts.filter {
+        tokenizer.encode(String(decoding: $0.bytes, as: UTF8.self)) == $0.ids
+      }.count
+      let promptIds = reference.prompts.map(\.ids)
+      var (first, same, total, largest, tokens, seconds) = (0, 0, 0, Float(0), 0, 0.0)
+      var correlations: [Float] = []
+      for (i, prompt) in reference.prompts.enumerated() {
+        var caches = model.newCaches()
+        let scores = try model.logits(promptIds[i], caches: &caches).values
+        let size = min(scores.count, prompt.logits.count)
+        let difference = (0..<size).map { abs(scores[$0] - prompt.logits[$0]) }
+        largest = max(largest, difference.max()!)
+        let a = scores[0..<size], b = prompt.logits[0..<size]
+        let (ma, mb) = (a.reduce(0, +) / Float(size), b.reduce(0, +) / Float(size))
+        var (ab, aa, bb) = (Float(0), Float(0), Float(0))
+        for (x, y) in zip(a, b) {
+          ab += (x - ma) * (y - mb)
+          aa += (x - ma) * (x - ma)
+          bb += (y - mb) * (y - mb)
+        }
+        correlations.append(ab / (aa * bb).squareRoot())
+        let best = { (v: ArraySlice<Float>) in v.indices.max { v[$0] < v[$1] }! }
+        if best(a) == best(b) { first += 1 }
+        var ids: [Int32] = []
+        let time = try clock.measure {
+          ids = try model.generate(tokens: prompt.ids, maxTokens: 60)
+        }
+        tokens += ids.count
+        seconds += Double(time.components.seconds) + Double(time.components.attoseconds) / 1e18
+        same += zip(ids, prompt.greedy).prefix { $0 == $1 }.count
+        total += prompt.greedy.count
+      }
+      print("LLAMA \(name): load \(loading); token ids agree on \(tokenized)/\(reference.texts.count) texts; first choice \(first)/\(reference.prompts.count); score correlation at least \(correlations.min()!), largest difference \(largest); greedy tokens alike before parting \(same)/\(total); \(Int(Double(tokens) / seconds)) tokens/s")
+      #expect(correlations.min()! > 0.99)
+      // With nothing quantized, neither side rounds the activations, so the tokens are the same.
+      if file.tensors.values.allSatisfy({ $0.type <= 1 }) { #expect(same == total) }
+    }
   }
 }
