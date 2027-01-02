@@ -67,3 +67,35 @@ public func saveImages(
   CGImageDestinationAddImage(file, image, nil)
   guard CGImageDestinationFinalize(file) else { throw CocoaError(.fileWriteUnknown) }
 }
+
+/// Draws each series as a line, solid for its first `known` points and dashed after them,
+/// with values from -`limit` to `limit`.
+public func savePlot(_ series: [[Float]], known: Int, limit: Float = 1.2, to url: URL) throws {
+  let (width, height) = (1200, 400)
+  let context = CGContext(
+    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpaceCreateDeviceRGB(),
+    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+  context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+  context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+  let colors: [(CGFloat, CGFloat, CGFloat)] = [(0.85, 0.1, 0.1), (0.1, 0.6, 0.1), (0.1, 0.2, 0.85)]
+  for (index, values) in series.enumerated() {
+    let (r, g, b) = colors[index % colors.count]
+    context.setStrokeColor(CGColor(red: r, green: g, blue: b, alpha: 1))
+    context.setLineWidth(2)
+    let points = values.enumerated().map { i, value in
+      CGPoint(
+        x: CGFloat(i) * CGFloat(width) / CGFloat(values.count - 1),
+        y: CGFloat(height) * CGFloat(0.5 + min(max(value / limit, -1), 1) / 2))
+    }
+    context.setLineDash(phase: 0, lengths: [])
+    context.addLines(between: Array(points.prefix(known)))
+    context.strokePath()
+    context.setLineDash(phase: 0, lengths: [6, 4])
+    context.addLines(between: Array(points.dropFirst(known - 1)))
+    context.strokePath()
+  }
+  let file = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+  CGImageDestinationAddImage(file, context.makeImage()!, nil)
+  guard CGImageDestinationFinalize(file) else { throw CocoaError(.fileWriteUnknown) }
+}

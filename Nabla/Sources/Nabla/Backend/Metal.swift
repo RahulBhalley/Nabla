@@ -156,6 +156,23 @@ private let elementwiseSource = """
     out[i] = r;
   }
 
+  // p: two key words, rate, scale. The same numbers as `Tensor.dropoutMask` on the CPU.
+  kernel void dropoutMask(
+      device element* out [[buffer(0)]], constant uint* p [[buffer(1)]],
+      uint i [[thread_position_in_grid]]) {
+    uint x = i + p[0];
+    for (uint round = 0; round < 2; round++) {
+      if (round == 1) x ^= p[1];
+      x ^= x >> 16;
+      x *= 0x85EBCA6Bu;
+      x ^= x >> 13;
+      x *= 0xC2B2AE35u;
+      x ^= x >> 16;
+    }
+    const float draw = float(x >> 8) * 0x1p-24f;
+    out[i] = draw < as_type<float>(p[2]) ? 0.0f : as_type<float>(p[3]);
+  }
+
   // p: rank, 8 sizes, 8 strides, first element.
   kernel void strided(
       device const element* x [[buffer(0)]], device element* out [[buffer(1)]],
@@ -206,14 +223,18 @@ private let elementwiseSource = """
   }
 
   // The reverse of row selection: each row adds up the places it was copied to, listed in
-  // positions[starts[row] ..< starts[row + 1]], so no atomics are needed.
+  // positions[starts[row] ..< starts[row + 1]], so no atomics are needed. p: row width, and 1 to
+  // keep the largest value instead of adding.
   kernel void untake(
       device const element* x [[buffer(0)]], device const uint* starts [[buffer(1)]],
       device const uint* positions [[buffer(2)]], device element* out [[buffer(3)]],
       constant uint* p [[buffer(4)]], uint i [[thread_position_in_grid]]) {
     const uint row = i / p[0], column = i % p[0];
-    float sum = 0.0f;
-    for (uint j = starts[row]; j < starts[row + 1]; j++) sum += x[positions[j] * p[0] + column];
+    float sum = p[1] ? -INFINITY : 0.0f;
+    for (uint j = starts[row]; j < starts[row + 1]; j++) {
+      const float value = x[positions[j] * p[0] + column];
+      sum = p[1] ? fmax(sum, value) : sum + value;
+    }
     out[i] = sum;
   }
 
@@ -302,6 +323,7 @@ private let elementwiseSource = """
 
 enum MetalKernel: String, CaseIterable {
   case unary, binary, strided, reduce, patches, unpatches, gather, convert, join, place, take, untake
+  case dropoutMask
 }
 
 /// One serial queue of GPU work. Dispatches are collected into a command buffer and run in
@@ -311,6 +333,8 @@ final class MetalBackend: @unchecked Sendable {
 
   /// Dispatches per command buffer before it is sent to the GPU.
   private static let batchSize = 32
+  /// With the GPU out of work, a command buffer is sent after this many dispatches.
+  private static let starvedBatchSize = 4
   /// Command buffers the CPU may run ahead by, which bounds the memory held by queued work.
   private static let maximumInFlight = 4
   /// Queued work keeps every output alive until the GPU finishes it, so large tensors send
@@ -331,6 +355,14 @@ final class MetalBackend: @unchecked Sendable {
   private var encoded = 0
   private var encodedBytes = 0
   private var inFlight: [(buffer: MTLCommandBuffer, bytes: Int)] = []
+
+  // Creating a buffer costs far more than encoding a small operation, so the buffers of
+  // tensors that are gone are kept and used again. Guarded by `poolLock`, which is separate
+  // because a tensor can be freed while `lock` is held.
+  private static let maximumPooledBytes = 256 << 20
+  private let poolLock = NSLock()
+  private var pool: [Int: [MTLBuffer]] = [:]
+  private var pooledBytes = 0
 
   private init?() {
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue()
@@ -370,6 +402,32 @@ final class MetalBackend: @unchecked Sendable {
         bytes: bytes.baseAddress!, length: bytes.count, options: .storageModeShared)
     else { preconditionFailure("the GPU is out of memory") }
     return buffer
+  }
+
+  /// Takes back the buffer of a tensor that no longer exists. Queued work may still use it,
+  /// which is safe: it only becomes the output of later work, and the queue runs in order.
+  func recycle(_ buffer: MTLBuffer) {
+    poolLock.lock()
+    defer { poolLock.unlock() }
+    // Shapes have changed if the pool fills up, so start over.
+    // `allocatedSize` counts whole pages, which for small buffers is far more than `length`.
+    let size = buffer.allocatedSize
+    if pooledBytes + size > Self.maximumPooledBytes {
+      pool = [:]
+      pooledBytes = 0
+    }
+    guard size <= Self.maximumPooledBytes else { return }
+    pool[buffer.length, default: []].append(buffer)
+    pooledBytes += size
+  }
+
+  /// A buffer for a kernel to write, with unspecified contents.
+  private func outputBuffer(length: Int) -> MTLBuffer? {
+    poolLock.lock()
+    let reused = pool[length]?.popLast()
+    if let reused { pooledBytes -= reused.allocatedSize }
+    poolLock.unlock()
+    return reused ?? device.makeBuffer(length: length, options: .storageModeShared)
   }
 
   /// Queues one kernel. Inputs take the first buffer slots, then the output, then parameters.
@@ -423,14 +481,23 @@ final class MetalBackend: @unchecked Sendable {
         encoder = commands?.makeComputeCommandEncoder()
       }
       guard let commands, let encoder,
-        let output = device.makeBuffer(length: outputBytes, options: .storageModeShared)
+        let output = outputBuffer(length: outputBytes)
       else { preconditionFailure("the GPU is out of memory") }
       body(encoder, output)
       encoded += 1
       encodedBytes += outputBytes
-      if encoded >= Self.batchSize || encodedBytes >= Self.batchBytes { submit() }
+      if encoded >= Self.batchSize || encodedBytes >= Self.batchBytes
+        || (encoded >= Self.starvedBatchSize && isStarved)
+      {
+        submit()
+      }
       return Storage<Element>.Resident(buffer: output, pending: commands)
     }
+  }
+
+  /// Whether everything sent to the GPU has finished. The lock must be held.
+  private var isStarved: Bool {
+    inFlight.last.map { $0.buffer.status == .completed } ?? true
   }
 
   /// Sends the open command buffer to the GPU. The lock must be held.

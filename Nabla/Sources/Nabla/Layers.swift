@@ -60,6 +60,9 @@ public final class RandomSource: Sendable {
     generator = OSAllocatedUnfairLock(initialState: SeededGenerator(seed: seed))
   }
 
+  /// A fresh key for `dropoutMask`.
+  func key() -> UInt64 { generator.withLock { $0.next() } }
+
   func uniform(_ shape: [Int]) -> Tensor<Float> {
     generator.withLock { .randomUniform(shape, using: &$0) }
   }
@@ -84,8 +87,7 @@ public struct Dropout: Layer {
   }
 
   private func mask(_ shape: [Int]) -> Tensor<Float> {
-    let draws = random.uniform(shape)
-    return Tensor(shape: shape, values: draws.values.map { $0 < rate ? 0 : 1 / (1 - rate) })
+    Tensor.dropoutMask(shape, rate: rate, key: random.key())
   }
 }
 
@@ -134,5 +136,32 @@ where First.Output == Second.Input {
   @differentiable(reverse)
   public func callAsFunction(_ input: First.Input, mode: Mode = .inference) -> Second.Output {
     second(first(input, mode: mode), mode: mode)
+  }
+}
+
+extension Tensor where Element == Float {
+  /// Zero with probability `rate`, otherwise `1 / (1 - rate)`. The same key gives the same
+  /// mask on the CPU and the GPU.
+  static func dropoutMask(_ shape: [Int], rate: Float, key: UInt64) -> Tensor {
+    if let result = gpuDropoutMask(shape, rate: rate, key: key) { return result }
+    let (low, high) = (UInt32(truncatingIfNeeded: key), UInt32(truncatingIfNeeded: key >> 32))
+    let scale = 1 / (1 - rate)
+    let values = [Float](unsafeUninitializedCapacity: elementCount(shape)) { buffer, count in
+      count = elementCount(shape)
+      for i in 0..<count {
+        // Two rounds of MurmurHash3's finaliser, one for each half of the key.
+        var x = UInt32(truncatingIfNeeded: i) &+ low
+        for round in 0..<2 {
+          if round == 1 { x ^= high }
+          x ^= x >> 16
+          x &*= 0x85EB_CA6B
+          x ^= x >> 13
+          x &*= 0xC2B2_AE35
+          x ^= x >> 16
+        }
+        buffer[i] = Float(x >> 8) * 0x1p-24 < rate ? 0 : scale
+      }
+    }
+    return Tensor(shape: shape, values: values)
   }
 }

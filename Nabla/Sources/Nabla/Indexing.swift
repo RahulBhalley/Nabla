@@ -39,6 +39,50 @@ extension Tensor where Element: FloatingElement {
   }
 }
 
+extension Tensor where Element: FloatingElement {
+  /// `[count, ...]` zeros with row `k` of this tensor added into row `segments[k]`.
+  @differentiable(reverse, wrt: self)
+  public func segmentSum(_ segments: [Int32], count: Int) -> Tensor {
+    reducedSegments(segments, count: count, largest: false)
+  }
+
+  @derivative(of: segmentSum, wrt: self)
+  @usableFromInline
+  func vjpSegmentSum(_ segments: [Int32], count: Int) -> (
+    value: Tensor, pullback: (Tensor) -> Tensor
+  ) {
+    let shape = [count] + self.shape.dropFirst()
+    return (segmentSum(segments, count: count), { $0.expanded(to: shape).rows(segments) })
+  }
+
+  /// The largest values among the rows of each segment, and -infinity for an empty one. It has
+  /// no derivative.
+  public func segmentMax(_ segments: [Int32], count: Int) -> Tensor {
+    reducedSegments(segments, count: count, largest: true)
+  }
+
+  private func reducedSegments(_ segments: [Int32], count: Int, largest: Bool) -> Tensor {
+    precondition(
+      rank >= 1 && segments.count == shape[0], "need one segment per row of shape \(shape)")
+    precondition(segments.allSatisfy { $0 >= 0 && $0 < count }, "a segment is outside 0..<\(count)")
+    let width = elementCount(Array(shape.dropFirst()))
+    let full = [count] + shape.dropFirst()
+    if let result = gpuUntaken(segments, width: width, full: full, largest: largest) {
+      return result
+    }
+    let values = self.values
+    var result = [Element](repeating: largest ? -.infinity : 0, count: count * width)
+    for (k, segment) in segments.enumerated() {
+      let (from, to) = (k * width, Int(segment) * width)
+      for i in 0..<width {
+        result[to + i] =
+          largest ? Swift.max(result[to + i], values[from + i]) : result[to + i] + values[from + i]
+      }
+    }
+    return Tensor(shape: full, values: result)
+  }
+}
+
 /// A `[labels.count, classes]` tensor with a 1 at each label.
 public func oneHot<Element: FloatingElement>(_ labels: Tensor<Int32>, classes: Int) -> Tensor<Element> {
   precondition(labels.rank == 1, "labels must be rank 1, got \(labels.shape)")

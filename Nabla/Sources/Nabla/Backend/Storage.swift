@@ -29,6 +29,11 @@ final class Storage<Element: TensorElement>: @unchecked Sendable {
     state = OSAllocatedUnfairLock(initialState: State(resident: resident))
   }
 
+  deinit {
+    let buffer = state.withLock { $0.resident?.buffer }
+    if let buffer { MetalBackend.shared?.recycle(buffer) }
+  }
+
   var isOnlyOnGPU: Bool { state.withLock { $0.array == nil } }
 
   /// The values in main memory, waiting for the GPU if it is still computing them.

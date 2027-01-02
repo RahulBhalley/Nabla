@@ -7,8 +7,6 @@
 private let elementThreshold = 4_000_000
 /// For windows, gathers and rearranging, which the CPU does with plain indexed loops.
 private let loopThreshold = 65_536
-/// Data already on the GPU stays there above this size, to avoid waiting for it.
-private let residentThreshold = 1_024
 private let matrixThreshold = 500_000_000
 
 /// The broadcast strides used to read `source` as `target`, or nil if it does not broadcast.
@@ -33,7 +31,9 @@ extension Tensor {
       guard let metal = MetalBackend.shared else { preconditionFailure("there is no Metal GPU") }
       return metal
     case .automatic:
-      let resident = work >= residentThreshold && inputs.contains { $0.storage.isOnlyOnGPU }
+      // Data that exists only on the GPU stays there, however small: fetching it would stall
+      // until the GPU had done all its queued work, leaving it idle while the CPU caught up.
+      let resident = inputs.contains { $0.storage.isOnlyOnGPU }
       return work >= threshold || resident ? MetalBackend.shared : nil
     }
   }
@@ -46,12 +46,15 @@ extension Tensor {
     parameters: [UInt32], threads: Int, indices: [[UInt32]] = []
   ) -> Tensor {
     let count = elementCount(shape)
-    let resident: Storage<Element>.Resident = metal.run(
-      kernel,
-      inputs: inputs.map { $0.storage.buffer(on: metal) }
-        + indices.map { list in list.withUnsafeBytes { metal.makeBuffer(copying: $0) } },
-      outputBytes: count * MemoryLayout<Element>.stride, parameters: parameters, threads: threads,
-      half: isHalf)
+    // The inputs must outlive the encoding, or their buffers could be reused for the output.
+    let resident: Storage<Element>.Resident = withExtendedLifetime(inputs) {
+      metal.run(
+        kernel,
+        inputs: inputs.map { $0.storage.buffer(on: metal) }
+          + indices.map { list in list.withUnsafeBytes { metal.makeBuffer(copying: $0) } },
+        outputBytes: count * MemoryLayout<Element>.stride, parameters: parameters,
+        threads: threads, half: isHalf)
+    }
     return Tensor(shape: shape, storage: Storage(count: count, resident: resident))
   }
 }
@@ -198,10 +201,12 @@ extension Tensor where Element: FloatingElement {
     guard Other.self == Float.self || Other.self == Float16.self,
       let metal = Self.gpu(work: count, threshold: elementThreshold, inputs: [self], outputs: count)
     else { return nil }
-    let resident: Storage<Other>.Resident = metal.run(
-      .convert, inputs: [storage.buffer(on: metal)],
-      outputBytes: count * MemoryLayout<Other>.stride, parameters: [0], threads: count,
-      half: Self.isHalf)
+    let resident: Storage<Other>.Resident = withExtendedLifetime(self) {
+      metal.run(
+        .convert, inputs: [storage.buffer(on: metal)],
+        outputBytes: count * MemoryLayout<Other>.stride, parameters: [0], threads: count,
+        half: Self.isHalf)
+    }
     return Tensor<Other>(shape: shape, storage: Storage(count: count, resident: resident))
   }
 
@@ -240,7 +245,7 @@ extension Tensor where Element: FloatingElement {
   }
 
   /// Adds row `p` of this tensor into row `indices[p]` of zeros of shape `full`.
-  func gpuUntaken(_ indices: [Int32], width: Int, full: [Int]) -> Tensor? {
+  func gpuUntaken(_ indices: [Int32], width: Int, full: [Int], largest: Bool = false) -> Tensor? {
     let total = elementCount(full)
     guard
       let metal = Self.gpu(work: total, threshold: elementThreshold, inputs: [self], outputs: total)
@@ -255,7 +260,8 @@ extension Tensor where Element: FloatingElement {
       next[Int(index)] += 1
     }
     return Self.queued(
-      metal, .untake, shape: full, inputs: [self], parameters: [UInt32(width)], threads: total,
+      metal, .untake, shape: full, inputs: [self], parameters: [UInt32(width), largest ? 1 : 0],
+      threads: total,
       indices: [starts, positions])
   }
 
@@ -286,7 +292,7 @@ extension Tensor where Element: FloatingElement {
       next[index] += 1
     }
     return Self.queued(
-      metal, .untake, shape: full, inputs: [self], parameters: [1], threads: total,
+      metal, .untake, shape: full, inputs: [self], parameters: [1, 0], threads: total,
       indices: [starts, positions])
   }
 
@@ -299,9 +305,26 @@ extension Tensor where Element: FloatingElement {
         work: rows * inner * columns, threshold: matrixThreshold, inputs: [a, b],
         outputs: elementCount(shape))
     else { return nil }
-    let resident: Storage<Element>.Resident = metal.matrixProduct(
-      a.storage.buffer(on: metal), b.storage.buffer(on: metal), batches: batches, rows: rows,
-      inner: inner, columns: columns)
+    let resident: Storage<Element>.Resident = withExtendedLifetime((a, b)) {
+      metal.matrixProduct(
+        a.storage.buffer(on: metal), b.storage.buffer(on: metal), batches: batches, rows: rows,
+        inner: inner, columns: columns)
+    }
     return Tensor(shape: shape, storage: Storage(count: elementCount(shape), resident: resident))
+  }
+}
+
+extension Tensor where Element: FloatingElement {
+  /// `dropoutMask` made on the GPU, so that it need not be filled on the CPU and uploaded.
+  static func gpuDropoutMask(_ shape: [Int], rate: Float, key: UInt64) -> Tensor? {
+    let count = elementCount(shape)
+    guard let metal = gpu(work: count, threshold: loopThreshold, inputs: [], outputs: count)
+    else { return nil }
+    return queued(
+      metal, .dropoutMask, shape: shape, inputs: [],
+      parameters: [
+        UInt32(truncatingIfNeeded: key), UInt32(truncatingIfNeeded: key >> 32), rate.bitPattern,
+        (1 / (1 - rate)).bitPattern,
+      ], threads: count)
   }
 }

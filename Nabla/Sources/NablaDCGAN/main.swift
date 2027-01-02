@@ -10,6 +10,8 @@ import ExampleSupport
 import Foundation
 import Nabla
 
+useGPUByDefault()
+
 let (nz, ngf, ndf, nc, imageSize, batchSize) = (100, 64, 64, 1, 64, 64)
 
 @Model
@@ -117,10 +119,10 @@ func dropBiases(_ g: inout Discriminator.TangentVector) {
 }
 
 /// The loss for `output` against `label`, and its gradient.
-func criterion(_ output: Tensor<Float>, _ label: Float) -> (Float, Tensor<Float>) {
+func criterion(_ output: Tensor<Float>, _ label: Float) -> (Tensor<Float>, Tensor<Float>) {
   let target = Tensor<Float>(shape: output.shape, repeating: label)
   let (loss, back) = valueWithPullback(at: output) { bceLoss($0, target) }
-  return (loss.item(), back(Tensor(1)))
+  return (loss, back(Tensor(1)))
 }
 
 func mean(_ x: Tensor<Float>) -> Float { x.mean().item() }
@@ -128,6 +130,8 @@ func mean(_ x: Tensor<Float>) -> Float { x.mean().item() }
 // MARK: - Training
 
 setvbuf(stdout, nil, _IOLBF, 0)
+nonisolated(unsafe) let board = try Board("DCGAN")
+nonisolated(unsafe) var globalStep = 0
 let environment = ProcessInfo.processInfo.environment
 let epochs = environment["NABLA_EPOCHS"].flatMap { Int($0) } ?? 25
 let stepLimit = environment["NABLA_STEPS"].flatMap { Int($0) } ?? .max
@@ -147,9 +151,13 @@ let batches = (order.count + batchSize - 1) / batchSize
 print("device: \(Compute.device), \(batches) batches per epoch")
 let clock = ContinuousClock()
 
+/// The losses of a few steps ago, which are ready, so that showing them does not wait.
+var recent: [(Tensor<Float>, Tensor<Float>)] = []
+
 for epoch in 0..<epochs {
   order.shuffle(using: &generator)
   let started = clock.now
+  var progress = ProgressBar("epoch \(epoch + 1)/\(epochs)", total: min(batches, stepLimit))
   for i in 0..<min(batches, stepLimit) {
     let ids = Array(order[i * batchSize..<min((i + 1) * batchSize, order.count)])
     let real = digits.rows(ids)
@@ -175,12 +183,22 @@ for epoch in 0..<epochs {
     dropBiases(&gradientG)
     optimizerG.update(&netG, with: gradientG)
 
-    print(
-      String(
-        format: "[%d/%d][%d/%d] Loss_D: %.4f Loss_G: %.4f D(x): %.4f D(G(z)): %.4f / %.4f",
-        epoch, epochs, i, batches, errorReal + errorFake, errorG, mean(realOutput),
-        mean(fakeOutput), mean(judged)))
+    let errorD = errorReal + errorFake
+    recent.append((errorD, errorG))
+    if recent.count > 8 { recent.removeFirst() }
+    progress.advance(
+      String(format: "Loss_D %.3f Loss_G %.3f", recent[0].0.item(), recent[0].1.item()))
+    globalStep += 1
+    if globalStep % 10 == 0 {
+      board.scalar("loss/discriminator", errorD.item(), step: globalStep)
+      board.scalar("loss/generator", errorG.item(), step: globalStep)
+    }
     if i % 100 == 0 {
+      progress.log(
+        String(
+          format: "[%d/%d][%d/%d] Loss_D: %.4f Loss_G: %.4f D(x): %.4f D(G(z)): %.4f / %.4f",
+          epoch, epochs, i, batches, errorD.item(), errorG.item(), mean(realOutput),
+          mean(fakeOutput), mean(judged)))
       try saveImages(
         real, to: output.appending(path: "real_samples.png"), normalize: true)
       try saveImages(
@@ -195,5 +213,7 @@ for epoch in 0..<epochs {
     netG(fixedNoise),
     to: output.appending(path: String(format: "fake_samples_end_%03d.png", epoch)),
     normalize: true)
+  let sample = netG(fixedNoise.slice(0..<1))
+  board.image("sample", (sample.reshaped(to: [imageSize, imageSize, nc]) + Tensor(1)) * Tensor(0.5), step: epoch)
   print("epoch \(epoch) took \(clock.now - started)")
 }

@@ -6,6 +6,8 @@ import ExampleSupport
 import Foundation
 import Nabla
 
+useGPUByDefault()
+
 @Model
 struct Net: Layer {
   var conv1: Conv2D
@@ -27,6 +29,8 @@ struct Net: Layer {
 }
 
 setlinebuf(stdout)
+nonisolated(unsafe) let board = try Board("TorchMNIST")
+nonisolated(unsafe) var globalStep = 0
 let epochs = ProcessInfo.processInfo.environment["NABLA_EPOCHS"].flatMap { Int($0) } ?? 14
 func normalized(_ set: LabeledDataset) -> LabeledDataset {
   LabeledDataset(
@@ -50,25 +54,38 @@ let clock = ContinuousClock()
 print("device: \(Compute.device)")
 for epoch in 1...epochs {
   let started = clock.now
-  var total: Float = 0
-  var batches = 0
+  var losses: [Tensor<Float>] = []
+  var progress = ProgressBar(
+    "epoch \(epoch)/\(epochs)", total: (train.count + 63) / 64)
   for (images, labels) in loader.epoch() {
-    let (loss, gradient) = valueWithGradient(at: model) {
-      nllLoss($0(images, mode: .training), labels: labels).item()
+    let (loss, gradient) = lossAndGradient(at: model) {
+      nllLoss($0(images, mode: .training), labels: labels)
     }
     optimizer.update(&model, with: gradient)
-    total += loss
-    batches += 1
+    losses.append(loss)
+    // A loss a few steps old is ready, so showing it does not wait.
+    progress.advance(String(format: "loss %.4f", losses[max(losses.count - 8, 0)].item()))
+    globalStep += 1
+    if globalStep % 10 == 0 {
+      board.scalar("loss/train", loss.item(), step: globalStep)
+    }
+  }
+  // Every batch is queued before any result is read, so that the GPU never waits.
+  let results = testLoader.epoch().map { images, labels in
+    let output = model(images)
+    return (output, nllLoss(output, labels: labels, reduction: .sum), labels)
   }
   var testLoss: Float = 0
   var correct = 0
-  for (images, labels) in testLoader.epoch() {
-    let output = model(images)
-    testLoss += nllLoss(output, labels: labels, reduction: .sum).item()
+  for (output, loss, labels) in Array(results) {
+    testLoss += loss.item()
     correct += zip(output.argmax(axis: 1).values, labels.values).filter { $0 == $1 }.count
   }
+  board.scalar("loss/test", testLoss / Float(test.count), step: epoch)
+  board.scalar("accuracy/test", Float(correct) / Float(test.count), step: epoch)
+  board.histogram("fc1/weight", model.fc1.weight, step: epoch)
   print(
-    "epoch \(epoch): train loss \(total / Float(batches)), test loss",
+    "epoch \(epoch): train loss \(losses.reduce(0) { $0 + $1.item() } / Float(losses.count)), test loss",
     "\(testLoss / Float(test.count)), accuracy \(correct)/\(test.count), \(clock.now - started)")
   optimizer.learningRate *= 0.7
 }

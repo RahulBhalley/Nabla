@@ -5,6 +5,8 @@ import ExampleSupport
 import Foundation
 import Nabla
 
+useGPUByDefault()
+
 @Model
 struct VAE {
   var fc1: Dense
@@ -34,6 +36,8 @@ struct VAE {
 }
 
 setlinebuf(stdout)
+nonisolated(unsafe) let board = try Board("VAE")
+nonisolated(unsafe) var globalStep = 0
 let epochs = ProcessInfo.processInfo.environment["NABLA_EPOCHS"].flatMap { Int($0) } ?? 10
 let train = loadMNIST("train")
 let test = loadMNIST("t10k")
@@ -62,21 +66,30 @@ func noise(_ count: Int) -> Tensor<Float> {
 print("device: \(Compute.device)")
 for epoch in 1...epochs {
   let started = clock.now
-  var total: Float = 0
+  var losses: [Tensor<Float>] = []
+  var progress = ProgressBar("epoch \(epoch)/\(epochs)", total: (train.count + 127) / 128)
   for (images, _) in loader.epoch() {
     let x = flat(images)
     let draw = noise(x.shape[0])
-    let (loss, gradient) = valueWithGradient(at: model) { $0.loss(x, noise: draw).item() }
+    let (loss, gradient) = lossAndGradient(at: model) { $0.loss(x, noise: draw) }
     optimizer.update(&model, with: gradient)
-    total += loss
+    losses.append(loss)
+    progress.advance(
+      String(format: "loss %.2f", losses[max(losses.count - 8, 0)].item() / 128))
+    globalStep += 1
+    if globalStep % 10 == 0 {
+      board.scalar("loss/train", loss.item() / Float(x.shape[0]), step: globalStep)
+    }
   }
-  var testLoss: Float = 0
-  for (images, _) in testLoader.epoch() {
+  let testLosses = testLoader.epoch().map { images, _ in
     let x = flat(images)
-    testLoss += model.loss(x, noise: noise(x.shape[0])).item()
+    return model.loss(x, noise: noise(x.shape[0]))
   }
+  let testLoss = Array(testLosses).reduce(Float(0)) { $0 + $1.item() }
+  board.scalar("loss/test", testLoss / Float(test.count), step: epoch)
+  board.histogram("encoder/weight", model.fc1.weight, step: epoch)
   print(
-    "epoch \(epoch): train loss \(total / Float(train.count)), test loss",
+    "epoch \(epoch): train loss \(losses.reduce(0) { $0 + $1.item() } / Float(train.count)), test loss",
     "\(testLoss / Float(test.count)), \(clock.now - started)")
 }
 

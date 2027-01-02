@@ -1,3 +1,5 @@
+import _Differentiation
+
 @_exported import _Differentiation
 
 /// Makes a struct of layers or weights differentiable and updatable by optimizers.
@@ -64,4 +66,16 @@ extension Array: ParameterContainer where Element: ParameterContainer {
       for index in indices { self[index].parameterValues = newValue.base[index] }
     }
   }
+}
+
+/// The loss and its gradient, without waiting for the GPU to compute them.
+///
+/// `valueWithGradient` needs the loss as a number, so its closure calls `item()`, which makes
+/// the CPU wait in the middle of every step while the GPU runs out of work. Here the loss stays
+/// a tensor: read it later, or only now and then, and training keeps the GPU busy.
+public func lossAndGradient<Model: Differentiable>(
+  at model: Model, of loss: @differentiable(reverse) (Model) -> Tensor<Float>
+) -> (loss: Tensor<Float>, gradient: Model.TangentVector) {
+  let (value, pullback) = valueWithPullback(at: model, of: loss)
+  return (value, pullback(Tensor(1)))
 }
