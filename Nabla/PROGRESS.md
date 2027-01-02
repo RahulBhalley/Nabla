@@ -465,3 +465,20 @@ After 4 epochs the translations are still poor, as expected from the section abo
 
 145 tests pass on `automatic`, `cpu` and `gpu`. 883 tensors in 236 cases match PyTorch 2.9.1, which
 lacks `LinearCrossEntropyLoss`, so those cases were not compared this time.
+
+## 2027-01-02: safetensors
+
+Step 1 of [MODELS_PLAN.md](MODELS_PLAN.md). Nabla reads and writes safetensors files, single or
+sharded, and saves any model by its property names. The older `.weights` files still work.
+
+Checked against the Python `safetensors` 0.7.0 library with `scripts/safetensors_check.py`:
+
+```
+13 tensors written by Nabla and read by Python, 0 differ
+310 tensors in the real file, 0 differ
+```
+
+The real file is a 1.2 GB `Qwen3-Embedding-0.6B` checkpoint; each tensor's shape, sum and sum of
+magnitudes were compared. Damaged, overlapping and truncated files are rejected, and 20,000
+randomly damaged files caused no crash.
+

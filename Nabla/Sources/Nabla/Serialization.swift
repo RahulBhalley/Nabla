@@ -46,11 +46,45 @@ func replacing<Vector: ParameterVector>(
   return result
 }
 
-/// The batch normalization statistics inside a model, in the order the model declares them.
-private func statistics(in value: Any) -> [RunningStatistics] {
-  if let found = value as? RunningStatistics { return [found] }
+/// The tangent of an array of layers, whose elements are named by their position.
+protocol IndexedVector {
+  var elements: [Any] { get }
+}
+
+extension Array.DifferentiableView: IndexedVector {
+  var elements: [Any] { base }
+}
+
+private func joined(_ path: String, _ label: String) -> String {
+  path.isEmpty ? label : path + "." + label
+}
+
+/// The parts of a value, each with the name it adds to a path.
+private func parts(of value: Any) -> [(label: String, value: Any)] {
+  let elements = (value as? IndexedVector)?.elements ?? (value as? [Any])
+  if let elements { return elements.enumerated().map { (String($0.offset), $0.element) } }
+  return Mirror(reflecting: value).children.enumerated().map {
+    ($0.element.label ?? String($0.offset), $0.element.value)
+  }
+}
+
+/// Property paths to the tensors of a gradient-like value, in the order `tensors(of:)` lists them.
+private func names(in value: Any, at path: String) -> [String] {
+  if value is Tensor<Float> { return [path.isEmpty ? "tensor" : path] }
+  return parts(of: value).flatMap { names(in: $0.value, at: joined(path, $0.label)) }
+}
+
+/// The batch normalization statistics inside a model, in the order the model declares them,
+/// each with the path to the layer that owns it.
+private func statistics(
+  in value: Any, at path: String = ""
+) -> [(path: String, record: RunningStatistics)] {
+  if let found = value as? RunningStatistics { return [(path, found)] }
   if value is Tensor<Float> || value is RandomSource { return [] }
-  return Mirror(reflecting: value).children.flatMap { statistics(in: $0.value) }
+  return parts(of: value).flatMap { part in
+    statistics(
+      in: part.value, at: part.value is RunningStatistics ? path : joined(path, part.label))
+  }
 }
 
 private struct Writer {
@@ -138,7 +172,8 @@ extension ParameterContainer {
     var writer = Writer(data: weightMagic)
     writer.number(UInt64(1))
     writer.tensors(
-      tensors(of: parameterValues) + statistics(in: self).flatMap { [$0.mean, $0.variance] })
+      tensors(of: parameterValues)
+        + statistics(in: self).flatMap { [$0.record.mean, $0.record.variance] })
     try writer.data.write(to: url, options: .atomic)
   }
 
@@ -147,9 +182,83 @@ extension ParameterContainer {
   public mutating func loadWeights(from url: URL) throws {
     var reader = try Reader(url, magic: weightMagic)
     let parameters = tensors(of: parameterValues)
-    let records = statistics(in: self)
+    let records = statistics(in: self).map(\.record)
     var loaded = try reader.tensors(
       matching: parameters + records.flatMap { [$0.mean, $0.variance] })
+    for record in records.reversed() {
+      record.variance = loaded.removeLast()
+      record.mean = loaded.removeLast()
+    }
+    parameterValues = replacing(parameterValues, with: loaded)
+  }
+}
+
+extension ParameterContainer {
+  /// Every parameter, then every batch normalization statistic, named by the properties that
+  /// lead to it, such as `layers.0.weight` or `norm.running_mean`.
+  public var namedTensors: [(name: String, tensor: Tensor<Float>)] {
+    let values = tensors(of: parameterValues)
+    let parameterNames = names(in: parameterValues, at: "")
+    precondition(parameterNames.count == values.count, "every parameter needs a name")
+    let records = statistics(in: self).flatMap {
+      [
+        (name: joined($0.path, "running_mean"), tensor: $0.record.mean),
+        (name: joined($0.path, "running_var"), tensor: $0.record.variance),
+      ]
+    }
+    return zip(parameterNames, values).map { (name: $0, tensor: $1) } + records
+  }
+
+  /// `namedTensors` as stored tensors, under the names `renaming` gives them.
+  public func safeTensors(renaming: (String) -> String = { $0 }) throws -> [String: SafeTensor] {
+    var result: [String: SafeTensor] = [:]
+    for (name, tensor) in namedTensors {
+      let stored = renaming(name)
+      guard result.updateValue(SafeTensor(tensor), forKey: stored) == nil else {
+        throw SafeTensorsError.duplicateName(stored)
+      }
+    }
+    return result
+  }
+
+  /// Saves the weights by name. Layouts are Nabla's: `Dense` weights are `[inputs, outputs]`
+  /// and convolutions are channels last.
+  public func saveSafeTensors(
+    to url: URL, metadata: [String: String] = [:], renaming: (String) -> String = { $0 }
+  ) throws {
+    try SafeTensors.write(safeTensors(renaming: renaming), to: url, metadata: metadata)
+  }
+
+  /// Replaces every parameter and batch statistic with the tensor of the same name. Floating
+  /// point types are converted. The model is left unchanged if anything does not match.
+  public mutating func loadSafeTensors(
+    from url: URL, allowingUnused: Bool = false, renaming: (String) -> String = { $0 }
+  ) throws {
+    try load(SafeTensors(contentsOf: url), allowingUnused: allowingUnused, renaming: renaming)
+  }
+
+  public mutating func load(
+    _ file: SafeTensors, allowingUnused: Bool = false, renaming: (String) -> String = { $0 }
+  ) throws {
+    let expected = namedTensors
+    let stored = expected.map { renaming($0.name) }
+    var seen = Set<String>()
+    for name in stored where !seen.insert(name).inserted {
+      throw SafeTensorsError.duplicateName(name)
+    }
+    let missing = stored.filter { file[$0] == nil }
+    guard missing.isEmpty else { throw SafeTensorsError.missing(missing) }
+    let unused = file.names.filter { !seen.contains($0) }
+    guard allowingUnused || unused.isEmpty else { throw SafeTensorsError.unused(unused) }
+    var loaded: [Tensor<Float>] = []
+    for (name, entry) in zip(stored, expected) {
+      let tensor = file[name]!
+      guard tensor.shape == entry.tensor.shape else {
+        throw SafeTensorsError.wrongShape(name: name, file: tensor.shape, model: entry.tensor.shape)
+      }
+      loaded.append(try tensor.tensor())
+    }
+    let records = statistics(in: self).map(\.record)
     for record in records.reversed() {
       record.variance = loaded.removeLast()
       record.mean = loaded.removeLast()

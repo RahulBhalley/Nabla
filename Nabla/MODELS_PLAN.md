@@ -53,7 +53,7 @@ structure cannot be generated from the weights. Instead:
 
 ## Steps
 
-### 1. safetensors
+### 1. safetensors (done 2027-01-02)
 
 - `SafeTensors` reader (memory mapped, one tensor at a time) and writer, plus the sharded
   `model.safetensors.index.json`.

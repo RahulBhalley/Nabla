@@ -217,6 +217,31 @@ The weight file holds parameter shapes and `Float` values in declaration order, 
 structure. A file that is damaged or does not match throws `WeightError` and leaves the model
 unchanged.
 
+### safetensors
+
+The format Hugging Face tools use. Tensors are matched by name.
+
+```swift
+try model.saveSafeTensors(to: url)
+try model.loadSafeTensors(from: url)   // a file, a .index.json, or a model folder
+model.namedTensors                     // "layers.0.weight", "norm.running_mean", ...
+```
+
+Both take `renaming:` to map Nabla's names to the file's. Loading converts `F16`, `BF16` and
+`F64` to `Float`, and changes nothing if a name or shape does not match; `allowingUnused: true`
+ignores extra tensors in the file.
+
+| API | Meaning |
+|---|---|
+| `SafeTensors(contentsOf:)` | Memory maps a file or a sharded model; `names`, `[name]`, `metadata` |
+| `file[name]!.tensor()`, `.integers()`, `.booleans()` | One tensor, converted |
+| `SafeTensor(tensor)`, `SafeTensors.write(_:to:metadata:)` | Writes any set of tensors |
+| `SafeTensors.write(_:toDirectory:shardBytes:)` | Sharded files and their index |
+
+Layouts are Nabla's own: `Dense` weights are `[inputs, outputs]` and convolutions are channels
+last. A PyTorch checkpoint therefore does not load into Nabla layers yet.
+
+
 ## TensorBoard
 
 `SummaryWriter` writes TensorBoard's event files directly, with nothing else to install in Swift.
