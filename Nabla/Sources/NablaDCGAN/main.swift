@@ -6,9 +6,8 @@
 //
 // NABLA_EPOCHS (default 25) and NABLA_OUTPUT (default ./dcgan-output) change the run.
 // NABLA_STEPS stops each epoch early, for a quick try.
-import CoreGraphics
+import ExampleSupport
 import Foundation
-import ImageIO
 import Nabla
 
 let (nz, ngf, ndf, nc, imageSize, batchSize) = (100, 64, 64, 1, 64, 64)
@@ -126,53 +125,15 @@ func criterion(_ output: Tensor<Float>, _ label: Float) -> (Float, Tensor<Float>
 
 func mean(_ x: Tensor<Float>) -> Float { x.mean().item() }
 
-/// Writes `[count, height, width, 1]` as a grid of eight columns, like `vutils.save_image`
-/// with `normalize=True`.
-func saveImages(_ images: Tensor<Float>, to url: URL) throws {
-  let (count, height, width) = (images.shape[0], images.shape[1], images.shape[2])
-  let values = images.values
-  let low = values.min()!, span = max(values.max()! - low, 1e-5)
-  let columns = 8, rows = (count + columns - 1) / columns, gap = 2
-  let (w, h) = (columns * (width + gap) + gap, rows * (height + gap) + gap)
-  var pixels = [UInt8](repeating: 0, count: w * h)
-  for i in 0..<count {
-    let (left, top) = (gap + i % columns * (width + gap), gap + i / columns * (height + gap))
-    for y in 0..<height {
-      for x in 0..<width {
-        let value = (values[(i * height + y) * width + x] - low) / span
-        pixels[(top + y) * w + left + x] = UInt8(value * 255 + 0.5)
-      }
-    }
-  }
-  let provider = CGDataProvider(data: Data(pixels) as CFData)!
-  let image = CGImage(
-    width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: w,
-    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
-    provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
-  let file = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
-  CGImageDestinationAddImage(file, image, nil)
-  guard CGImageDestinationFinalize(file) else { throw CocoaError(.fileWriteUnknown) }
-}
-
 // MARK: - Training
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let environment = ProcessInfo.processInfo.environment
 let epochs = environment["NABLA_EPOCHS"].flatMap { Int($0) } ?? 25
 let stepLimit = environment["NABLA_STEPS"].flatMap { Int($0) } ?? .max
-let output = URL(filePath: environment["NABLA_OUTPUT"] ?? "dcgan-output")
-try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-
-let mnist = URL(
-  filePath: environment["NABLA_MNIST"] ?? NSHomeDirectory() + "/Library/Caches/Nabla/mnist")
-guard let file = try? Data(contentsOf: mnist.appending(path: "train-images-idx3-ubyte")),
-  file.count == 16 + 60000 * 784
-else {
-  print("MNIST is missing from \(mnist.path). Run scripts/fetch-mnist first.")
-  exit(1)
-}
+let output = try outputDirectory("dcgan-output")
 // Kept at 28x28; each batch is resized to 64x64 and scaled to -1...1, as the example does.
-let digits = Tensor<Float>(shape: [60000, 784], values: file.dropFirst(16).map { Float($0) / 127.5 - 1 })
+let digits = loadMNIST("train").inputs * 2 - Tensor(1)
 
 var generator = SeededGenerator(seed: 999)
 var netG = Generator(using: &generator)
@@ -191,7 +152,7 @@ for epoch in 0..<epochs {
   let started = clock.now
   for i in 0..<min(batches, stepLimit) {
     let ids = Array(order[i * batchSize..<min((i + 1) * batchSize, order.count)])
-    let real = digits.rows(ids).reshaped(to: [ids.count, 28, 28, nc])
+    let real = digits.rows(ids)
       .upsampled(to: [imageSize, imageSize], mode: .linear())
 
     // (1) Update D: maximize log(D(x)) + log(1 - D(G(z))).
@@ -221,16 +182,18 @@ for epoch in 0..<epochs {
         mean(fakeOutput), mean(judged)))
     if i % 100 == 0 {
       try saveImages(
-        real.slice(0..<min(64, ids.count)), to: output.appending(path: "real_samples.png"))
+        real, to: output.appending(path: "real_samples.png"), normalize: true)
       try saveImages(
         netG(fixedNoise, mode: .training),
-        to: output.appending(path: String(format: "fake_samples_epoch_%03d.png", epoch)))
+        to: output.appending(path: String(format: "fake_samples_epoch_%03d.png", epoch)),
+        normalize: true)
     }
   }
   try netG.saveWeights(to: output.appending(path: "netG.weights"))
   try netD.saveWeights(to: output.appending(path: "netD.weights"))
   try saveImages(
     netG(fixedNoise),
-    to: output.appending(path: String(format: "fake_samples_end_%03d.png", epoch)))
+    to: output.appending(path: String(format: "fake_samples_end_%03d.png", epoch)),
+    normalize: true)
   print("epoch \(epoch) took \(clock.now - started)")
 }

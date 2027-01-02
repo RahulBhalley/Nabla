@@ -30,8 +30,11 @@ let package = Package(
     .executableTarget(name: "NablaBench", dependencies: ["Nabla"]),
     .executableTarget(name: "NablaText", dependencies: ["Nabla"]),
     .executableTarget(name: "NablaCNN", dependencies: ["Nabla"]),
+    .target(name: "ExampleSupport", dependencies: ["Nabla"]),
+    .executableTarget(name: "NablaTorchMNIST", dependencies: ["Nabla", "ExampleSupport"]),
+    .executableTarget(name: "NablaVAE", dependencies: ["Nabla", "ExampleSupport"]),
     .executableTarget(
-      name: "NablaDCGAN", dependencies: ["Nabla"],
+      name: "NablaDCGAN", dependencies: ["Nabla", "ExampleSupport"],
       // The compiler bug described above, for this program's own gradient rules.
       swiftSettings: [
         .unsafeFlags(

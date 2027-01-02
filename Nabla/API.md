@@ -161,6 +161,9 @@ Each returns the mean as a single number.
 |---|---|
 | `SGD(for:learningRate:momentum:)` | Momentum is off by default |
 | `Adam(for:learningRate:beta1:beta2:epsilon:weightDecay:)` | `weightDecay > 0` gives AdamW; it decays biases too |
+| `Adadelta(for:learningRate:rho:epsilon:weightDecay:)` | As `torch.optim.Adadelta` |
+
+To lower the rate on a schedule, change `optimizer.learningRate` between epochs.
 
 Create the optimizer for one model, then call `update(&model, with: gradient)`.
 
@@ -215,8 +218,15 @@ unchanged.
 
 ## Examples
 
-`scripts/swiftw run NablaCNN -c release` (MNIST) and `scripts/swiftw run NablaText -c release`
-(a small character transformer trained on this repository's `docs`).
+Run each with `scripts/swiftw run <name> -c release`. MNIST programs need `scripts/fetch-mnist` once.
+
+| Program | What it trains |
+|---|---|
+| `NablaDemo`, `NablaMNIST`, `NablaCNN` | Small first models, the last two on MNIST |
+| `NablaText` | A small character transformer on this repository's `docs` |
+| `NablaTorchMNIST` | `pytorch/examples/mnist` |
+| `NablaVAE` | `pytorch/examples/vae` |
+| `NablaDCGAN` | `pytorch/examples/dcgan` on MNIST |
 
 ## Recurrent and transformer layers
 

@@ -314,3 +314,35 @@ Peak memory 2.5 GB.
 
 Found in the library: `bceLoss` had a `NaN` gradient when the discriminator output exactly 0 or 1
 (fixed). Convolutions on large feature maps are slow, about 0.76 s per training step here.
+
+## 2027-01-02: MNIST CNN and VAE from pytorch/examples
+
+`NablaTorchMNIST` (all 14 epochs, Adadelta, rate times 0.7 per epoch, automatic device):
+
+| epoch | train loss | test loss | test accuracy |
+|---|---|---|---|
+| 1 | 0.1883 | 0.0489 | 98.41% |
+| 4 | 0.0431 | 0.0288 | 99.09% |
+| 9 | 0.0277 | 0.0270 | 99.16% |
+| 14 | 0.0258 | 0.0277 | 99.17% |
+
+About 73 s per epoch, peak memory 1.8 GB.
+
+`NablaVAE` (all 10 epochs, Adam 0.001), loss per image:
+
+| epoch | train | test |
+|---|---|---|
+| 1 | 164.33 | 127.87 |
+| 5 | 110.60 | 108.92 |
+| 10 | 106.63 | 105.90 |
+
+11.5 s per epoch, peak memory 272 MB. Digits decoded from random codes:
+
+![VAE samples](images/vae-samples.png)
+
+Found in the library:
+
+- No `Adadelta` optimizer. Added, with saved state.
+- Adding a bias to a large layer output copied the bias to full size, on the CPU when the copy was
+  under 4 million elements. The GPU now repeats a trailing-axis operand while it adds. The CNN
+  went from 85 to 74 s per epoch.
