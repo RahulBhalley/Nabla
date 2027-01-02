@@ -72,14 +72,15 @@ extension FloatingElement {
   }
 
   /// `values[offsets[0]], values[offsets[1]], ...`
+  /// A negative offset reads as zero.
   public static func gather(_ values: [Self], at offsets: [Int]) -> [Self] {
-    offsets.map { values[$0] }
+    offsets.map { $0 < 0 ? 0 : values[$0] }
   }
 
-  /// Adds each value into position `offsets[i]` of `count` zeros.
+  /// Adds each value into position `offsets[i]` of `count` zeros, skipping negative offsets.
   public static func scatterAdd(_ values: [Self], at offsets: [Int], count: Int) -> [Self] {
     var result = [Self](repeating: 0, count: count)
-    for i in 0..<offsets.count { result[offsets[i]] += values[i] }
+    for i in 0..<offsets.count where offsets[i] >= 0 { result[offsets[i]] += values[i] }
     return result
   }
 

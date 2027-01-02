@@ -5,6 +5,8 @@
 
 /// `.automatic` thresholds, measured with NablaBench.
 private let elementThreshold = 4_000_000
+/// For windows, gathers and rearranging, which the CPU does with plain indexed loops.
+private let loopThreshold = 65_536
 /// Data already on the GPU stays there above this size, to avoid waiting for it.
 private let residentThreshold = 1_024
 private let matrixThreshold = 500_000_000
@@ -118,7 +120,7 @@ extension Tensor where Element: FloatingElement {
   func gpuStrided(_ newShape: [Int], _ strides: [Int], start: Int = 0) -> Tensor? {
     let total = elementCount(newShape)
     guard newShape.count <= 8,
-      let metal = Self.gpu(work: total, threshold: elementThreshold, inputs: [self], outputs: total)
+      let metal = Self.gpu(work: total, threshold: loopThreshold, inputs: [self], outputs: total)
     else { return nil }
     let parameters = [UInt32(newShape.count)] + newShape.map { UInt32($0) }
       + Array(repeating: 0, count: 8 - newShape.count) + strides.map { UInt32($0) }
@@ -180,7 +182,8 @@ extension Tensor where Element: FloatingElement {
   private func gpuWindowed(_ window: Window, kernel: MetalKernel, shape newShape: [Int]) -> Tensor? {
     let total = elementCount(newShape)
     guard
-      let metal = Self.gpu(work: total, threshold: elementThreshold, inputs: [self], outputs: total)
+      let metal = Self.gpu(
+        work: Swift.max(total, count), threshold: loopThreshold, inputs: [self], outputs: total)
     else { return nil }
     let numbers =
       [window.input[4]] + window.input[1...3] + window.size + window.stride + window.padding
@@ -260,7 +263,7 @@ extension Tensor where Element: FloatingElement {
   func gpuGathered(_ from: [Int], shape newShape: [Int], fill: Element) -> Tensor? {
     let total = elementCount(newShape)
     guard
-      let metal = Self.gpu(work: total, threshold: elementThreshold, inputs: [self], outputs: total)
+      let metal = Self.gpu(work: total, threshold: loopThreshold, inputs: [self], outputs: total)
     else { return nil }
     return Self.queued(
       metal, .gather, shape: newShape, inputs: [self], parameters: [Float(fill).bitPattern],
@@ -271,7 +274,7 @@ extension Tensor where Element: FloatingElement {
   func gpuScattered(_ from: [Int], into full: [Int]) -> Tensor? {
     let total = elementCount(full)
     guard
-      let metal = Self.gpu(work: total, threshold: elementThreshold, inputs: [self], outputs: total)
+      let metal = Self.gpu(work: total, threshold: loopThreshold, inputs: [self], outputs: total)
     else { return nil }
     var starts = [UInt32](repeating: 0, count: total + 1)
     for index in from where index >= 0 { starts[index + 1] += 1 }

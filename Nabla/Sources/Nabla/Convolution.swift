@@ -110,19 +110,16 @@ extension Tensor where Element: FloatingElement {
 
   private func extracted(_ window: Window) -> Tensor {
     if let result = gpuPatches(window) { return result }
-    let values = self.values
-    return Tensor(
-      shape: window.output, values: window.offsets().map { $0 < 0 ? .zeroValue : values[$0] })
+    return Tensor(shape: window.output, values: Element.gather(values, at: window.offsets()))
   }
 
   /// The reverse of `extracted`: adds every window element back where it came from.
   private func combined(_ window: Window) -> Tensor {
     if let result = gpuUnpatches(window) { return result }
-    var result = [Element](repeating: .zeroValue, count: elementCount(window.input))
-    for (value, offset) in zip(values, window.offsets()) where offset >= 0 {
-      result[offset] += value
-    }
-    return Tensor(shape: window.input, values: result)
+    let count = elementCount(window.input)
+    return Tensor(
+      shape: window.input,
+      values: Element.scatterAdd(values, at: window.offsets(), count: count))
   }
 
   /// Adds windows back together: the reverse of `windows`, and PyTorch's `Fold`. The input
